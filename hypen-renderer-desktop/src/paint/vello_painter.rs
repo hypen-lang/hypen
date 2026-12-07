@@ -1137,6 +1137,7 @@ impl VelloPainter {
                 align,
                 max_lines,
                 padding,
+                line_through: _,
             } => {
                 // `truncate` (max_lines = Some(1)) wants overflow to
                 // disappear cleanly instead of bleeding into siblings.
@@ -1762,6 +1763,21 @@ impl VelloPainter {
             weight,
             scaled_line_height,
         );
+        let line_through = matches!(item.kind, ItemKind::Text { line_through: true, .. });
+        if line_through && line_w > 0.0 {
+            let thickness = (scaled_size / 14.0).max(1.0);
+            fill_rect(
+                &mut self.scene,
+                LayoutRect {
+                    x: content_x + dx,
+                    y: content_y + scaled_size * 0.55,
+                    w: line_w,
+                    h: thickness,
+                },
+                color,
+                0.0,
+            );
+        }
     }
 
     fn draw_input(
