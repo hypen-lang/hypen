@@ -66,6 +66,8 @@ host that draws nothing. So Commands, Subscriptions, queries, providers and
 | `onActivated` / `onDeactivated` | optional `lifecycle` Messages |
 | `StateStore`, session resume | the component mounts from the saved Model |
 | `.bind(@state.field)` | a Message, through `bind` |
+| `.sortable().bind(…)`, `.pinboard().bind(…)` | a Message, through `sort` / `pin` |
+| `h.isRunning(Command)` | `isRunning(Command)`, a flag in state |
 | `context.router`, `context.device`, … | the `HypenContext` service |
 
 The Model is the only source of truth. Hypen state is its projection, written
@@ -127,6 +129,50 @@ make({ payload: { PickedFile: (event) => ({ name: event.fileName }) } })
 ```
 
 Extra event fields (`type`, `timestamp`) are ignored.
+
+## Two-way binding and drag and drop
+
+Controls that write state in a plain module send a Message here, so the
+Model never falls behind what is on screen:
+
+```ts
+Hypen.component(BoardLogic).make({
+  bind: { title: (value) => Message.ChangedTitle({ value: String(value) }) },
+  sort: {
+    tasks: ({ from, to }) => Message.MovedTask({ from, to }),
+    "columns.*.cards": (move) => Message.MovedCard(move), // * is an index
+  },
+  pin: { seats: ({ index, x, y }) => Message.PlacedSeat({ index, x, y }) },
+  view: ({ h, state, forEach }) => h`
+    Input().bind(${state.title})
+    Column { ${forEach(state.tasks, "id", (task) => h`Text("${task.title}").draggable()`)} }
+      .sortable(axis: y).bind(${state.tasks})`,
+})
+```
+
+A bound path with no entry is refused when the module is defined, and as
+`EFFECT_BIND` if a host-loaded template does it at run time. A pinboard
+without `.bind` keeps positions in Hypen's reserved `__dnd` state and needs
+no entry.
+
+## Running Commands
+
+`isRunning(Command)` is `h.isRunning(Command)` for a template: a boolean
+that is true while a run of the Command is in flight.
+
+```ts
+view: ({ h, actions, isRunning }) => h`
+  Button { Text("Save") }
+    .disabled(${isRunning(SaveNote)})
+    .onClick(${actions.RequestedSave})`
+```
+
+It is projected to `state.__running.<name>`, where the name is the
+Command's with anything but letters, digits and `_` replaced by `_`
+(`notes/SaveNote` → `notes_SaveNote`). For a string template, pass
+`running: [SaveNote]` and read `@{state.__running.notes_SaveNote}`. As in
+Effect UI, `update` cannot read it: what `update` decides on belongs in the
+Model.
 
 ## Which Messages the UI can send
 
@@ -203,8 +249,5 @@ expect(app.state()).toEqual({ count: 5, step: 5 })
 - The Model must be a `Schema.Struct` and Messages a `UiSchema.TaggedEnum`.
 - Every Model field is `null` in state until the instance is created, so
   render after `instance.waitForReady()`.
-- `.sortable().bind(@state.list)` writes state directly; use
-  `.onSort(${actions.Reordered})` and reorder in `update`.
-- `h.isRunning(Command)` has no template equivalent; keep a `saving` flag in
-  the Model.
+- `isRunning` is per Command, not per `group`.
 - Effect UI is marked experimental upstream, so its API may move.

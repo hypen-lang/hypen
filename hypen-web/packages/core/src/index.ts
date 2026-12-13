@@ -103,6 +103,8 @@ export type {
   BindHandler,
   BindContext,
   StateUpdateHandler,
+  DndHandler,
+  DndWrite,
   StateUpdateContext,
   ErrorHandlerResult,
   // Data source access in action handlers

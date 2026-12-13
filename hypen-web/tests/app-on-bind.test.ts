@@ -83,3 +83,56 @@ describe("handlers.onStateUpdate", () => {
     expect(instance.getLiveState().name).toBe("Ada");
   });
 });
+
+describe("handlers.onDnd", () => {
+  const make = (onDnd?: (ctx: { write: any; state: any }) => boolean | void) => {
+    const handlers = new Map<string, (action: Action) => unknown>();
+    const engine = {
+      setModule() {},
+      registerModule() {},
+      updateStateSparse() {},
+      onAction: (name: string, handler: (action: Action) => unknown) => handlers.set(name, handler),
+    } as unknown as IEngine;
+    const definition = app.defineState({ list: ["a", "b", "c"], seats: [{ x: 0, y: 0 }], log: [] as string[] }).build();
+    if (onDnd) definition.handlers.onDnd = onDnd;
+    const instance = new HypenModuleInstance(engine, definition);
+    const fire = (name: string, payload: unknown) =>
+      handlers.get(`__hypen_scoped::${name}`)!({ name, payload } as Action);
+    return { instance, fire };
+  };
+
+  test("without it, reorder and pin write state", () => {
+    const { instance, fire } = make();
+    fire("__hypen_reorder", { path: "list", from: 0, to: 2 });
+    fire("__hypen_pin", { path: "seats.0", x: 5, y: 6 });
+    expect([...instance.getLiveState().list]).toEqual(["b", "c", "a"]);
+    expect({ ...instance.getLiveState().seats[0] }).toEqual({ x: 5, y: 6 });
+  });
+
+  test("returning true claims the write, with the normalised outcome", () => {
+    const { instance, fire } = make(({ write, state }) => {
+      state.log.push(JSON.stringify(write));
+      return true;
+    });
+    fire("__hypen_reorder", { path: "list", from: 0, to: 2 });
+    fire("__hypen_pin", { path: "seats.0", x: 5, y: 6 });
+    expect([...instance.getLiveState().list]).toEqual(["a", "b", "c"]);
+    expect({ ...instance.getLiveState().seats[0] }).toEqual({ x: 0, y: 0 });
+    expect([...instance.getLiveState().log]).toEqual([
+      '{"kind":"reorder","fromPath":"list","from":0,"toPath":"list","to":2}',
+      '{"kind":"pin","path":"seats.0","x":5,"y":6,"xKey":"x","yKey":"y"}',
+    ]);
+  });
+
+  test("returning nothing lets it through; a throw does not", () => {
+    const through = make(() => {});
+    through.fire("__hypen_reorder", { path: "list", from: 0, to: 2 });
+    expect([...through.instance.getLiveState().list]).toEqual(["b", "c", "a"]);
+
+    const refused = make(() => {
+      throw new Error("no");
+    });
+    refused.fire("__hypen_reorder", { path: "list", from: 0, to: 2 });
+    expect([...refused.instance.getLiveState().list]).toEqual(["a", "b", "c"]);
+  });
+});

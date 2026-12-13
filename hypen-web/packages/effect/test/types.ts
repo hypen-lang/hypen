@@ -118,3 +118,32 @@ Hypen.component(Logic).make({ layer, props, actions: [], lifecycle: { activated:
 // A bind must produce one of this component's Messages.
 // @ts-expect-error
 Hypen.component(Logic).make({ layer, props, actions: [], bind: { title: (value) => ({ _tag: "Nope", value }) } });
+
+// isRunning takes a Command and gives a boolean reference.
+Hypen.component(Logic).make({
+  layer,
+  props,
+  view: ({ h, actions, isRunning }) => {
+    // @ts-expect-error
+    isRunning("types/Save");
+    // @ts-expect-error
+    actions.RemovedTask({ id: isRunning(Save) });
+    return h`Button {}.disabled(${isRunning(Save)}).onClick(${actions.RequestedSave})`;
+  },
+});
+Hypen.component(Logic).make({ layer, props, actions: [], running: [Save] });
+// @ts-expect-error
+Hypen.component(Logic).make({ layer, props, actions: [], running: ["types/Save"] });
+
+// sort and pin must produce this component's Messages, from typed moves.
+Hypen.component(Logic).make({
+  layer,
+  props,
+  actions: [],
+  sort: { tasks: ({ from, to, fromPath, toPath }) => Message.RemovedTask({ id: `${fromPath}${from}${toPath}${to}` }) },
+  pin: { tasks: ({ index, x, y }) => Message.RemovedTask({ id: `${index}${x}${y}` }) },
+});
+// @ts-expect-error
+Hypen.component(Logic).make({ layer, props, actions: [], sort: { tasks: (move) => ({ _tag: "Moved", ...move }) } });
+// @ts-expect-error
+Hypen.component(Logic).make({ layer, props, actions: [], sort: { tasks: ({ index }) => Message.RequestedSave() } });

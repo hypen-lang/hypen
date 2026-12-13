@@ -555,6 +555,186 @@ describe("@hypen-space/effect", () => {
     });
   });
 
+  describe("drag and drop writes become Messages", () => {
+    const Msg = UiSchema.TaggedEnum({
+      MovedTask: { from: Schema.Number, to: Schema.Number },
+      MovedCard: { fromPath: Schema.String, from: Schema.Number, toPath: Schema.String, to: Schema.Number },
+      PlacedSeat: { index: Schema.Number, x: Schema.Number, y: Schema.Number },
+    });
+    const move = <T,>(list: ReadonlyArray<T>, from: number, to: number) => {
+      const next = [...list];
+      next.splice(to, 0, ...next.splice(from, 1));
+      return next;
+    };
+    const Board = Component.define({
+      name: "Board",
+      model: Schema.Struct({
+        tasks: Schema.Array(Schema.String),
+        columns: Schema.Array(Schema.Struct({ cards: Schema.Array(Schema.String) })),
+        seats: Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+        moves: Schema.Number,
+      }),
+      message: Msg,
+    }).logic({
+      init: () => ({
+        tasks: ["a", "b", "c"],
+        columns: [{ cards: ["x", "y"] }, { cards: [] }],
+        seats: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
+        moves: 0,
+      }),
+      update: {
+        MovedTask: ($, { from, to }) =>
+          $.evolve({ tasks: (tasks) => move(tasks, from, to), moves: (n) => n + 1 }),
+        MovedCard: ($, { fromPath, from, toPath, to }) => {
+          const column = (path: string) => Number(path.split(".")[1]);
+          const card = $.model.columns[column(fromPath)]!.cards[from]!;
+          return $.evolve({
+            columns: (columns) =>
+              columns
+                .map((c, i) => (i === column(fromPath) ? { cards: c.cards.filter((_, j) => j !== from) } : c))
+                .map((c, i) =>
+                  i === column(toPath) ? { cards: [...c.cards.slice(0, to), card, ...c.cards.slice(to)] } : c
+                ),
+          });
+        },
+        PlacedSeat: ($, { index, x, y }) =>
+          $.evolve({ seats: (seats) => seats.map((s, i) => (i === index ? { x, y } : s)) }),
+      },
+    });
+    const module = Hypen.component(Board).make({
+      sort: {
+        tasks: ({ from, to }) => Msg.MovedTask({ from, to }),
+        "columns.*.cards": (m) => Msg.MovedCard(m),
+      },
+      pin: { seats: ({ index, x, y }) => Msg.PlacedSeat({ index, x, y }) },
+      view: ({ h, state, forEach }) => h`
+        Column {
+          Column { ${forEach(state.tasks, null, (task) => h`Text("${task}").draggable()`)} }
+            .sortable(axis: y).bind(${state.tasks})
+          Stack { ${forEach(state.seats, null, () => h`Text("seat").draggable()`)} }
+            .pinboard(x: "x", y: "y").bind(${state.seats})
+        }`,
+    });
+
+    test("a reorder goes through update, not around it", async () => {
+      const app = await mount(module);
+      await app.dispatch("__hypen_reorder", { path: "tasks", from: 0, to: 2 });
+      expect(app.state()).toMatchObject({ tasks: ["b", "c", "a"], moves: 1 });
+      // The Model agrees, so the next Message builds on the new order.
+      await app.dispatch("__hypen_reorder", { path: "tasks", from: 2, to: 0 });
+      expect(app.state()).toMatchObject({ tasks: ["a", "b", "c"], moves: 2 });
+    });
+
+    test("a move between nested lists matches a `*` path", async () => {
+      const app = await mount(module);
+      await app.dispatch("__hypen_reorder", {
+        fromPath: "columns.0.cards",
+        from: 1,
+        toPath: "columns.1.cards",
+        to: 0,
+      });
+      expect(app.state().columns).toEqual([{ cards: ["x"] }, { cards: ["y"] }]);
+    });
+
+    test("a pin on a bound list is a Message; reserved __dnd positions stay Hypen's", async () => {
+      const app = await mount(module);
+      await app.dispatch("__hypen_pin", { path: "seats.1", x: 40, y: 8, xKey: "x", yKey: "y" });
+      expect(app.state().seats).toEqual([{ x: 0, y: 0 }, { x: 40, y: 8 }]);
+      await app.dispatch("__hypen_pin", { path: "__dnd.board.n1", x: 3, y: 4, xKey: "x", yKey: "y" });
+      expect(app.state().__dnd).toEqual({ board: { n1: { x: 3, y: 4 } } });
+    });
+
+    test("on the real engine, the renderer's reorder reaches update and the list re-renders", async () => {
+      const engine = new Engine();
+      await engine.init();
+      const patches: Array<Patch> = [];
+      engine.setRenderCallback((p) => patches.push(...p));
+      const instance = new HypenModuleInstance(engine as never, module, null, undefined, undefined, { primary: true });
+      await instance.waitForReady();
+      await instance.activate();
+      engine.renderSource(module.template!);
+      const sortable = patches.find(
+        (p) => p.type === "create" && Object.keys(p.props ?? {}).some((k) => k.startsWith("__dnd.sort"))
+      )!;
+      expect(sortable).toBeDefined();
+      dispatchUIAction(engine as never, sortable.id, "__hypen_reorder", { path: "tasks", from: 0, to: 2 });
+      await tick();
+      expect(instance.getState()).toMatchObject({ tasks: ["b", "c", "a"], moves: 1 });
+      await instance.destroy();
+    });
+
+    test("a bound list without a `sort` entry is refused, when defined and when dropped", async () => {
+      expect(() =>
+        Hypen.component(Board).make({ view: `Column {}.sortable().bind(@state.tasks)` })
+      ).toThrow(/sort: or pin: for a \.sortable\(\)/);
+      const app = await mount(Hypen.component(Board).make({ actions: [] }));
+      const error = await app.dispatch("__hypen_reorder", { path: "tasks", from: 0, to: 2 }).then(
+        () => undefined,
+        (e) => e
+      );
+      expect(error.code).toBe("EFFECT_BIND");
+      expect(error.message).toContain('sort: { "tasks": (move) => Message }');
+      expect(app.state().tasks).toEqual(["a", "b", "c"]);
+    });
+  });
+
+  describe("isRunning", () => {
+    const Msg = UiSchema.TaggedEnum({ RequestedSync: {}, Synced: {} });
+    class Sync extends Command.Service<Sync>()("jobs/Sync", { args: {}, success: Msg }) {
+      static readonly layer = this.toLayer(
+        Effect.succeed(() => Effect.sleep("40 millis").pipe(Effect.as(Msg.Synced())))
+      );
+    }
+    const Jobs = Component.define({
+      name: "Jobs",
+      model: Schema.Struct({ synced: Schema.Number }),
+      message: Msg,
+    })
+      .logic({
+        init: () => ({ synced: 0 }),
+        update: {
+          RequestedSync: ($) => $.run(Sync.make()),
+          Synced: ($) => $.evolve({ synced: (n) => n + 1 }),
+        },
+      })
+      .pipe(Component.provide(Sync.layer));
+
+    test("a view's isRunning(Command) is a state flag that follows the Command", async () => {
+      const module = Hypen.component(Jobs).make({
+        view: ({ h, actions, isRunning }) => h`
+          Button { Text("Syncing: ${isRunning(Sync)}") }
+            .disabled(${isRunning(Sync)})
+            .onClick(${actions.RequestedSync})`,
+      });
+      expect(module.template).toContain('Text("Syncing: @{state.__running.jobs_Sync}")');
+      expect(module.template).toContain(".disabled(@state.__running.jobs_Sync)");
+      expect(module.initialState).toMatchObject({ __running: { jobs_Sync: false } });
+
+      const app = await mount(module);
+      expect(app.state().__running).toEqual({ jobs_Sync: false });
+      await app.dispatch("RequestedSync");
+      const seen: Array<boolean> = [];
+      for (let i = 0; i < 40 && app.state().synced === 0; i++) {
+        seen.push((app.state().__running as { jobs_Sync: boolean }).jobs_Sync);
+        await tick(5);
+      }
+      await tick(30);
+      expect(seen).toContain(true);
+      expect(app.state()).toEqual({ synced: 1, __running: { jobs_Sync: false } });
+    });
+
+    test("a string template lists the Commands it reads, and a typo is caught", () => {
+      const module = Hypen.component(Jobs).make({
+        running: [Sync],
+        view: `Button {}.disabled(@state.__running.jobs_Sync).onClick(@actions.RequestedSync)`,
+      });
+      expect(module.stateKeys).toEqual(["synced", "__running"]);
+      expect(() =>
+        Hypen.component(Jobs).make({ running: [Sync], view: `Text("@{state.__running.jobs_Sink}")` })
+      ).toThrow(/no Command is tracked under "jobs_Sink".*Did you mean "jobs_Sync"/s);
+    });
+  });
+
   test("an action's `animate:` stamp lands on the state write its Message causes", async () => {
     const handlers = new Map<string, (action: any) => unknown>();
     const flushes: Array<{ paths: string[]; animation: unknown }> = [];

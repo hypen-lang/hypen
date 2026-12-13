@@ -246,6 +246,18 @@ export interface StateUpdateContext<T> {
  */
 export type StateUpdateHandler<T> = (ctx: StateUpdateContext<T>) => boolean | void;
 
+/** A drag-and-drop outcome about to be written to state. */
+export type DndWrite =
+  | { kind: "reorder"; fromPath: string; from: number; toPath: string; to: number }
+  | { kind: "pin"; path: string; x: number; y: number; xKey: string; yKey: string };
+
+/**
+ * Intercepts a drag-and-drop state write. `true` claims it (no default write).
+ */
+export type DndHandler<T> = (
+  ctx: { write: DndWrite; state: T; context: GlobalContext }
+) => boolean | void;
+
 /**
  * Handler called when an error occurs in the module
  */
@@ -322,6 +334,14 @@ export interface HypenModuleDefinition<T = unknown> {
      * already in `state` when `onCreated` runs.
      */
     onStateUpdate?: StateUpdateHandler<T>;
+    /**
+     * Intercepts the state write of a drag-and-drop outcome: the reorder of
+     * a `.sortable().bind(@state.list)` or the position a `.pinboard()`
+     * stores. Return `true` to claim it: the default write is skipped.
+     * Return nothing to let it through. `.onSort` / `.onPin` actions fire
+     * either way.
+     */
+    onDnd?: DndHandler<T>;
   };
 }
 
@@ -1101,6 +1121,7 @@ export class HypenModuleInstance<T extends object = any> {
         log.warn(`${DND_REORDER_ACTION}: malformed payload`, payload);
         return;
       }
+      if (this.claimDnd({ kind: "reorder", fromPath, from, toPath, to })) return;
       if (!applyPathMove(this.state, fromPath, from, toPath, to)) {
         log.warn(
           `${DND_REORDER_ACTION}: no-op — "${fromPath}"[${from}] → "${toPath}"[${to}] does not resolve to arrays / in-range index`
@@ -1129,6 +1150,7 @@ export class HypenModuleInstance<T extends object = any> {
       }
       const xKey = typeof payload.xKey === "string" && payload.xKey.length > 0 ? payload.xKey : "x";
       const yKey = typeof payload.yKey === "string" && payload.yKey.length > 0 ? payload.yKey : "y";
+      if (this.claimDnd({ kind: "pin", path, x, y, xKey, yKey })) return;
       // Two path sets, batched into one observable flush. Missing
       // intermediate objects auto-vivify (mirrors `portable::path_set`), so
       // the first pin of a reserved-mode key creates `__dnd.<group>.<key>`.
@@ -1140,6 +1162,24 @@ export class HypenModuleInstance<T extends object = any> {
 
     // Call onCreated — store the promise so callers can await initialization
     this._readyPromise = this.callCreatedHandler();
+  }
+
+  /**
+   * Offer a drag-and-drop write to the definition's `onDnd`. True when it
+   * was claimed, or when the handler threw (reported as an action error):
+   * a write the module refused must not happen anyway.
+   */
+  private claimDnd(write: DndWrite): boolean {
+    const onDnd = this.definition.handlers.onDnd;
+    if (!onDnd) return false;
+    try {
+      return onDnd({ write, state: this.state, context: this.createGlobalContextAPI() }) === true;
+    } catch (e) {
+      const name = write.kind === "reorder" ? DND_REORDER_ACTION : DND_PIN_ACTION;
+      const error = e instanceof HypenError ? e : new ActionError(name, e);
+      void this.handleError(error, { actionName: name });
+      return true;
+    }
   }
 
   /**

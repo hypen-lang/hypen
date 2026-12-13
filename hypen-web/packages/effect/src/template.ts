@@ -377,6 +377,8 @@ export function checkTemplate(
     readonly model: Shape;
     readonly tags: ReadonlyArray<string>;
     readonly bind: ReadonlyArray<string>;
+    /** State keys of the Commands whose running state is projected. */
+    readonly running: ReadonlyArray<string>;
   }
 ): TemplateFacts {
   const text = stripComments(source);
@@ -398,6 +400,18 @@ export function checkTemplate(
   }
 
   const checkPath = (path: string, index: number) => {
+    const [head, flag] = path.split(".");
+    if (head === "__running") {
+      if (flag !== undefined && !component.running.includes(flag)) {
+        report(
+          index,
+          `state.__running.${flag} — no Command is tracked under "${flag}". List it in make({ running: [TheCommand] }).${hint(flag, component.running)}`
+        );
+      }
+      return;
+    }
+    // Other reserved keys (`__dnd`) are Hypen's, not the Model's.
+    if (head!.startsWith("__")) return;
     let shape: Shape | undefined = component.model;
     const walked: Array<string> = [];
     for (const segment of path.split(".")) {
@@ -433,7 +447,7 @@ export function checkTemplate(
     if (!component.bind.includes(path)) {
       report(
         match.index,
-        `.bind(@state.${path}) would write state directly, but ${component.name}'s state is its Model and only Messages change it. Add  bind: { "${path}": (value) => Message }  to make(), or use .value(@state.${path}) with an .onInput action.`
+        `.bind(@state.${path}) would write state directly, but ${component.name}'s state is its Model and only Messages change it. Add  bind: { "${path}": (value) => Message }  to make() (sort: or pin: for a .sortable() or .pinboard()), or use .value(@state.${path}) with an .onInput action.`
       );
     }
   }

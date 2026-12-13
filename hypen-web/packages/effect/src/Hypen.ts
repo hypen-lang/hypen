@@ -19,6 +19,7 @@
  */
 import {
   type BindContext,
+  type DndWrite,
   type DisconnectHandler,
   type ExpireHandler,
   type GlobalContext,
@@ -27,7 +28,7 @@ import {
   type StateStore,
 } from "@hypen-space/core";
 import { Cause, Context, Effect, Exit, Layer, Schema, Scope } from "effect";
-import { type Component, Renderer } from "effect/ui";
+import { type Command, type Component, Renderer } from "effect/ui";
 import { HypenEffectError, hint } from "./errors.js";
 import {
   type Actions,
@@ -83,6 +84,11 @@ export interface ViewArgs<Model, Msg> {
   /** One action per Message tag. */
   readonly actions: Actions<Msg>;
   /**
+   * Whether a run of the Command is in flight, as `h.isRunning` is in an
+   * Effect UI view: `Button { … }.disabled(${isRunning(SaveNote)})`.
+   */
+  readonly isRunning: (command: AnyCommand) => Ref<boolean>;
+  /**
    * A keyed list: `forEach(state.tasks, "id", (task) => h`Text("${task.title}")`)`.
    * `key` is a field of the item that identifies it.
    */
@@ -91,6 +97,27 @@ export interface ViewArgs<Model, Msg> {
     key: (keyof T & string) | null,
     row: (item: Refs<T>) => Template
   ) => Template;
+}
+
+/** A Command as `isRunning` takes it: a `Command.make` factory or a `Command.Service` class. */
+export type AnyCommand = Command.Definition<any, any, boolean, any, any>;
+
+/** A `.sortable().bind(@state.list)` drop: the item at `from` goes to `to`. */
+export interface SortMove {
+  readonly from: number;
+  readonly to: number;
+  /** The list the item left and the one it entered; the same for a reorder. */
+  readonly fromPath: string;
+  readonly toPath: string;
+}
+
+/** A `.pinboard().bind(@state.list)` drop: where item `index` was placed. */
+export interface PinMove {
+  readonly index: number;
+  readonly x: number;
+  readonly y: number;
+  /** The item's state path, `<list>.<index>`. */
+  readonly path: string;
 }
 
 /** The fields of an event a Hypen renderer sends with an action. */
@@ -129,6 +156,24 @@ export type MakeOptions<Props, Model, Msg, Events, R> = {
    * `bind: { title: (value) => Message.ChangedTitle({ title: String(value) }) }`.
    */
   readonly bind?: { readonly [path: string]: (value: unknown) => Msg } | undefined;
+  /**
+   * What dropping an item in a `.sortable().bind(@state.list)` sends, by
+   * list path: `sort: { tasks: (move) => Message.MovedTask(move) }`. For
+   * lists inside lists, `*` stands for an index: `"columns.*.cards"`.
+   */
+  readonly sort?: { readonly [path: string]: (move: SortMove) => Msg } | undefined;
+  /**
+   * What dropping an item on a `.pinboard().bind(@state.list)` sends, by
+   * list path. A pinboard without `.bind` keeps its positions in Hypen's
+   * reserved `__dnd` state and needs nothing here.
+   */
+  readonly pin?: { readonly [path: string]: (pin: PinMove) => Msg } | undefined;
+  /**
+   * The Commands whose in-flight state the template reads as
+   * `@{state.__running.<name>}`. A `view` function's `isRunning(Command)`
+   * adds to it by itself; list them here for a string template.
+   */
+  readonly running?: ReadonlyArray<AnyCommand> | undefined;
   /** Messages sent when the module gains or loses the active route. */
   readonly lifecycle?:
     | { readonly activated?: Msg | undefined; readonly deactivated?: Msg | undefined }
@@ -339,7 +384,24 @@ function define(
 
   // -- the view ---------------------------------------------------------------
 
-  const bindPaths = Object.keys(options.bind ?? {});
+  const bindPaths = [
+    ...Object.keys(options.bind ?? {}),
+    ...Object.keys(options.sort ?? {}),
+    ...Object.keys(options.pin ?? {}),
+  ];
+  // Commands whose running state is projected: state key -> Command name.
+  const tracked = new Map<string, string>();
+  const track = (command: AnyCommand): string => {
+    const named = command as unknown as { key?: unknown; name?: unknown };
+    const commandName = typeof named.key === "string" ? named.key : named.name;
+    if (typeof commandName !== "string" || commandName === "") {
+      return fail("isRunning/running was given something that is not a Command.");
+    }
+    const key = commandName.replace(/[^\w$]/g, "_");
+    tracked.set(key, commandName);
+    return key;
+  };
+  for (const command of options.running ?? []) track(command);
   let template: string | undefined;
   if (typeof options.view === "function") {
     const h = makeTag(encodeArg);
@@ -347,8 +409,9 @@ function define(
       h,
       state: makeRefs("state"),
       actions: makeActions(tags, encodeArg),
+      isRunning: (command) => makeRefs<boolean>("state", [RUNNING, track(command)]),
       forEach: (items, key, row) =>
-        h`ForEach(items: ${items}${key === null ? "" : h`, key: ${key}`}) {
+        h`ForEach(items: ${items}${key !== null && h`, key: ${key}`}) {
 ${row(makeRefs("item"))}
 }`,
     });
@@ -363,7 +426,7 @@ ${row(makeRefs("item"))}
   for (const tag of Object.keys(options.payload ?? {})) {
     if (!tags.includes(tag)) fail(`payload has "${tag}", which is not a Message.${hint(tag, tags)}`);
   }
-  for (const path of bindPaths) {
+  for (const path of Object.keys(options.bind ?? {})) {
     const head = path.split(".")[0]!;
     if (!(head in modelFields)) {
       fail(`bind has "${path}", but "${head}" is not a field of the Model.${hint(head, Object.keys(modelFields))}`);
@@ -377,6 +440,7 @@ ${row(makeRefs("item"))}
       model: logic.model as Shape,
       tags,
       bind: bindPaths,
+      running: [...tracked.keys()],
     });
     exposed = [...new Set([...facts.actions, ...(options.actions ?? [])])];
   } else if (options.actions) {
@@ -402,6 +466,9 @@ ${row(makeRefs("item"))}
     crashed: HypenEffectError | undefined;
     private scope: Scope.Closeable | undefined;
     private last: Record<string, unknown> | undefined;
+    /** Which tracked Commands are running, as the last view saw them. */
+    private running: Record<string, boolean> = {};
+    private lastRunning: Record<string, boolean> | undefined;
     private props: unknown;
     /** Which mount is current: a restore replaces it, and the old one must stay quiet. */
     private generation = 0;
@@ -428,15 +495,31 @@ ${row(makeRefs("item"))}
       this.root = undefined;
       this.last = undefined;
       this.crashed = undefined;
+      this.running = Object.fromEntries([...tracked.keys()].map((key) => [key, false]));
+      this.lastRunning = undefined;
 
-      const mounted = restored === undefined ? logic : startingFrom(logic, restored);
+      const current = () => generation === this.generation;
+      const mounted = hosted(logic, {
+        ...(restored === undefined ? {} : { model: restored }),
+        // The runtime tells a view which Commands are running, and renders
+        // again when that changes. Logic's view is empty; this reads it.
+        ...(tracked.size === 0
+          ? {}
+          : {
+              running: (isRunning: (name: string, groupKey: string | undefined) => boolean) => {
+                if (!current()) return;
+                const next: Record<string, boolean> = {};
+                for (const [key, commandName] of tracked) next[key] = isRunning(commandName, undefined);
+                this.running = next;
+              },
+            }),
+      });
 
       const hypen = Layer.succeed(HypenContext, {
         get current() {
           return bridge.context;
         },
       });
-      const current = () => generation === this.generation;
       const host = Renderer.layer(makeHost(() => current() && this.sync()));
       const layers = options.layer
         ? Layer.mergeAll(host, hypen, Layer.provide(options.layer, hypen))
@@ -580,8 +663,17 @@ ${row(makeRefs("item"))}
 
     /** Writes the Model to Hypen state: only the fields whose value changed. */
     sync(): void {
-      const model = this.root?.model();
-      if (model === undefined || model === this.last || this.closed) return;
+      if (this.closed || !this.root) return;
+      if (tracked.size > 0) {
+        const running = this.running;
+        const lastRunning = this.lastRunning;
+        if (!lastRunning || Object.keys(running).some((key) => running[key] !== lastRunning[key])) {
+          this.state[RUNNING] = { ...running };
+          this.lastRunning = running;
+        }
+      }
+      const model = this.root.model();
+      if (model === undefined || model === this.last) return;
       let encoded: Record<string, unknown>;
       try {
         encoded = encodeModel(model) as Record<string, unknown>;
@@ -687,6 +779,34 @@ ${row(makeRefs("item"))}
     }
   };
 
+  /** The Message a drop on a bound list stands for. */
+  const dndMessage = (write: DndWrite): unknown => {
+    const lookup = <M>(table: { readonly [path: string]: M } | undefined, path: string): M | undefined =>
+      table?.[path] ?? table?.[path.replace(/(^|\.)\d+(?=\.|$)/g, "$1*")];
+    if (write.kind === "reorder") {
+      const toMessage = lookup(options.sort, write.fromPath);
+      if (toMessage) {
+        return toMessage({ from: write.from, to: write.to, fromPath: write.fromPath, toPath: write.toPath });
+      }
+      throw new HypenEffectError(
+        "EFFECT_BIND",
+        `${name}: an item was dropped in the list bound with .sortable().bind(@state.${write.fromPath}), but ${name}'s state is its Model and only Messages change it. Add  sort: { "${write.fromPath}": (move) => Message }  to make().${hint(write.fromPath, Object.keys(options.sort ?? {}))}`,
+        { context: { component: name, path: write.fromPath } }
+      );
+    }
+    const at = write.path.lastIndexOf(".");
+    const list = write.path.slice(0, at);
+    const toMessage = lookup(options.pin, list);
+    if (toMessage) {
+      return toMessage({ index: Number(write.path.slice(at + 1)), x: write.x, y: write.y, path: write.path });
+    }
+    throw new HypenEffectError(
+      "EFFECT_BIND",
+      `${name}: an item was placed on the pinboard bound with .bind(@state.${list}), but ${name}'s state is its Model and only Messages change it. Add  pin: { "${list}": (pin) => Message }  to make().${hint(list, Object.keys(options.pin ?? {}))}`,
+      { context: { component: name, path: write.path } }
+    );
+  };
+
   const onAction = new Map<string, (ctx: { action: { payload?: unknown }; state: object; context: GlobalContext }) => void | Promise<void>>();
   for (const tag of exposed) {
     onAction.set(tag, ({ action, state, context }) => {
@@ -702,12 +822,17 @@ ${row(makeRefs("item"))}
   const definition: HypenModuleDefinition<Record<string, unknown>> = {
     name,
     actions: [...exposed],
-    stateKeys: Object.keys(modelFields),
+    stateKeys: tracked.size > 0 ? [...modelKeys, RUNNING] : modelKeys,
     // Every Model field, as `null` until the component mounts. The keys
     // have to be here: Hypen restores a session snapshot only into fields
     // the initial state declares, and `null` accepts any saved value. The
     // real check is the Model Schema's, when the snapshot is decoded.
-    initialState: Object.fromEntries(modelKeys.map((key) => [key, null])),
+    initialState: {
+      ...Object.fromEntries(modelKeys.map((key) => [key, null])),
+      ...(tracked.size > 0
+        ? { [RUNNING]: Object.fromEntries([...tracked.keys()].map((key) => [key, false])) }
+        : {}),
+    },
     ...(template !== undefined ? { template } : {}),
     ...(options.persist !== undefined ? { persist: options.persist } : {}),
     ...(options.store ? { stateStore: options.store } : {}),
@@ -751,7 +876,7 @@ ${row(makeRefs("item"))}
           // Fields the Model doesn't have (a router's location key, say)
           // are Hypen's own and go straight to state.
           if (modelKeys.includes(key)) forModel[key] = value;
-          else state[key] = value;
+          else if (key !== RUNNING) state[key] = value;
         }
         if (Object.keys(forModel).length > 0) bridge.restore(forModel);
         return true;
@@ -759,6 +884,15 @@ ${row(makeRefs("item"))}
       ...(options.onDisconnect ? { onDisconnect: options.onDisconnect } : {}),
       ...(options.onReconnect ? { onReconnect: options.onReconnect } : {}),
       ...(options.onExpire ? { onExpire: options.onExpire } : {}),
+      onDnd: ({ write, state, context }) => {
+        const path = write.kind === "reorder" ? write.fromPath : write.path;
+        // Not the Model's (a pinboard's reserved `__dnd` positions): Hypen's own.
+        if (!modelKeys.includes(path.split(".")[0]!)) return;
+        const bridge = bridgeOf(state);
+        bridge.context = context;
+        bridge.send(dndMessage(write));
+        return true;
+      },
       onBind: ({ path, value, state, context }: BindContext<Record<string, unknown>>) => {
         const toMessage = options.bind?.[path];
         if (!toMessage) {
@@ -782,29 +916,53 @@ ${row(makeRefs("item"))}
   }) as HypenEffectModule<any, any, any, any, any>;
 }
 
+/** The state key running Commands are projected under. */
+const RUNNING = "__running";
+
 /**
- * The same logic, starting from `model` instead of `init`'s. `init` still
+ * The logic as this host mounts it.
+ *
+ * With `model`, it starts from that Model instead of `init`'s. `init` still
  * runs, for the Commands it issues; the ones marked `Command.skipOnRestore`
  * are dropped, as history restore drops them.
+ *
+ * With `running`, each render hands over the runtime's "is this Command
+ * running" function before the (empty) view runs.
  */
-function startingFrom<L extends Component.Members<string, any, any, any, any, any, never, any>>(
+function hosted<L extends Component.Members<string, any, any, any, any, any, never, any>>(
   logic: L,
-  model: unknown
+  options: {
+    readonly model?: unknown;
+    readonly running?: (isRunning: (name: string, groupKey: string | undefined) => boolean) => void;
+  }
 ): L {
+  if (!("model" in options) && !options.running) return logic;
   return new Proxy(logic, {
     get(target, prop, receiver) {
-      if (prop !== "init") return Reflect.get(target, prop, receiver);
-      return (props: unknown) => {
-        const next = target.init(props) as unknown;
-        if (isRecord(next) && Array.isArray(next.commands)) {
-          return {
-            ...next,
-            model,
-            commands: next.commands.filter((command) => !(command as { skipOnRestore?: boolean }).skipOnRestore),
-          };
-        }
-        return model;
-      };
+      if (prop === "init" && "model" in options) {
+        return (props: unknown) => {
+          const next = target.init(props) as unknown;
+          if (isRecord(next) && Array.isArray(next.commands)) {
+            return {
+              ...next,
+              model: options.model,
+              commands: next.commands.filter((command) => !(command as { skipOnRestore?: boolean }).skipOnRestore),
+            };
+          }
+          return options.model;
+        };
+      }
+      if (prop === "view" && options.running) {
+        const read = options.running;
+        const view = target.view as (...args: Array<unknown>) => unknown;
+        return (...args: Array<unknown>) => {
+          const isRunning = args[2] as ((name: string, groupKey: string | undefined) => boolean) | undefined;
+          // The first render has none: nothing can be running yet.
+          read(isRunning ?? (() => false));
+          return view(...args);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
     },
   });
 }
