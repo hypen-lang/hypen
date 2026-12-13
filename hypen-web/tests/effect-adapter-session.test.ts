@@ -1,0 +1,82 @@
+/**
+ * A module made with @hypen-space/effect behind a listening RemoteServer:
+ * a client disconnects, resumes its session over a new WebSocket, and finds
+ * the Model it left.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Schema } from "effect";
+import { Component, UiSchema } from "effect/ui";
+import { RemoteEngine, type SessionInfo } from "../packages/core/src/remote/client";
+import { Hypen } from "../packages/effect/src/index";
+import { RemoteServer } from "../packages/server/src/remote/server";
+
+const Message = UiSchema.TaggedEnum({ ClickedIncrement: {} });
+const Counter = Hypen.component(
+  Component.define({
+    name: "Counter",
+    model: Schema.Struct({ count: Schema.Number, since: Schema.Date }),
+    message: Message,
+  }).logic({
+    init: () => ({ count: 0, since: new Date("2026-01-01T00:00:00.000Z") }),
+    update: { ClickedIncrement: ($) => $.evolve({ count: (n) => n + 1 }) },
+  })
+).make({
+  view: ({ h, state, actions }) => h`
+    Column {
+      Text("Count: ${state.count} since ${state.since}")
+      Button { Text("+") }.onClick(${actions.ClickedIncrement})
+    }`,
+});
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+let server: RemoteServer;
+let url = "";
+
+beforeAll(async () => {
+  server = new RemoteServer().module("Counter", Counter).ui(Counter.template!).config({ webClient: false });
+  await server.listen(0);
+  url = `ws://127.0.0.1:${(server as unknown as { server: { port: number } }).server.port}/ws`;
+});
+afterAll(() => {
+  (server as unknown as { stop?: () => void }).stop?.();
+});
+
+async function connect(session?: { id: string; resumeToken?: string }) {
+  const engine = new RemoteEngine(url, { autoReconnect: false, ...(session ? { session } : {}) });
+  let latest: Record<string, unknown> = {};
+  engine.onStateUpdate((s) => {
+    latest = (s ?? {}) as Record<string, unknown>;
+  });
+  const established = new Promise<SessionInfo>((resolve) => engine.onSessionEstablished(resolve));
+  const res = await engine.connect();
+  if (!res.ok) throw new Error("connect failed");
+  engine.subscribeState();
+  const info = await established;
+  const count = async (expected: number) => {
+    const deadline = Date.now() + 3000;
+    while (latest.count !== expected && Date.now() < deadline) await sleep(10);
+    return latest;
+  };
+  return { engine, info, count };
+}
+
+describe("@hypen-space/effect over Remote UI", () => {
+  test("a resumed session gets its Model back", async () => {
+    const first = await connect();
+    expect(await first.count(0)).toMatchObject({ count: 0, since: "2026-01-01T00:00:00.000Z" });
+    first.engine.dispatchAction("ClickedIncrement");
+    first.engine.dispatchAction("ClickedIncrement");
+    expect((await first.count(2)).count).toBe(2);
+    const { sessionId, resumeToken } = first.info;
+    first.engine.dispose();
+    await sleep(50);
+
+    const resumed = await connect({ id: sessionId, ...(resumeToken ? { resumeToken } : {}) });
+    expect(resumed.info.sessionId).toBe(sessionId);
+    expect(resumed.info.isRestored).toBe(true);
+    expect((await resumed.count(2)).count).toBe(2);
+    resumed.engine.dispatchAction("ClickedIncrement");
+    expect((await resumed.count(3)).count).toBe(3);
+    resumed.engine.dispose();
+  });
+});

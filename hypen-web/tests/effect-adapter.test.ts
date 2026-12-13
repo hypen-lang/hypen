@@ -405,6 +405,156 @@ describe("@hypen-space/effect", () => {
     expect(Counter.logic).toBe(CounterLogic);
   });
 
+  describe("persistence and session restore", () => {
+    const Msg = UiSchema.TaggedEnum({
+      ClickedIncrement: {},
+      Loaded: { n: Schema.Number },
+      Started: {},
+    });
+    let loads = 0;
+    const Load = Command.make("Load", {}, () =>
+      Effect.sync(() => {
+        loads++;
+        return Msg.Loaded({ n: loads });
+      })
+    );
+    const Start = Command.make("Start", {}, () => Effect.succeed(Msg.Started()));
+    const define = (restore?: false | ((model: any) => any)) =>
+      Component.define({
+        name: "Saved",
+        model: Schema.Struct({
+          count: Schema.Number,
+          loads: Schema.Number,
+          starts: Schema.Number,
+          since: Schema.Date,
+        }),
+        message: Msg,
+        ...(restore !== undefined ? { restore } : {}),
+      }).logic({
+        init: ($) =>
+          $.set({ count: 0, loads: 0, starts: 0, since: new Date(0) }).run(
+            Load.make(),
+            Command.skipOnRestore(Start.make())
+          ),
+        update: {
+          ClickedIncrement: ($) => $.evolve({ count: (n) => n + 1 }),
+          Loaded: ($, { n }) => $.evolve({ loads: n }),
+          Started: ($) => $.evolve({ starts: (n) => n + 1 }),
+        },
+      });
+
+    const memoryStore = (data = new Map<string, any>()) => ({
+      data,
+      resolveKey: () => "saved",
+      load: async (key: string) => data.get(key) ?? null,
+      save: async (key: string, state: any) => void data.set(key, JSON.parse(JSON.stringify(state))),
+      delete: async (key: string) => void data.delete(key),
+    });
+
+    test("a store saves the encoded Model and a later instance starts from it", async () => {
+      loads = 0;
+      const store = memoryStore();
+      const Saved = Hypen.component(define()).make({ store, actions: ["ClickedIncrement"] });
+
+      const first = await mount(Saved);
+      await first.dispatch("ClickedIncrement");
+      await first.dispatch("ClickedIncrement");
+      await first.destroy();
+      expect(store.data.get("saved")).toEqual({
+        count: 2,
+        loads: 1,
+        starts: 1,
+        since: "1970-01-01T00:00:00.000Z",
+      });
+
+      const second = await mount(Saved);
+      await tick();
+      // The Model came back; init's Command ran again, the skipOnRestore one did not.
+      expect(second.state()).toMatchObject({ count: 2, loads: 2, starts: 1 });
+      await second.dispatch("ClickedIncrement");
+      expect(second.state().count).toBe(3);
+      expect(second.errors).toEqual([]);
+    });
+
+    test("a snapshot that no longer decodes is reported and the component starts fresh", async () => {
+      loads = 0;
+      const store = memoryStore(new Map([["saved", { count: "many", legacy: true }]]));
+      const original = console.error;
+      console.error = () => {};
+      try {
+        const app = await mount(Hypen.component(define()).make({ store, actions: [] }));
+        await tick();
+        expect(app.state()).toMatchObject({ count: 0, loads: 1, starts: 1 });
+        expect(app.state().legacy).toBe(true); // not the Model's; left alone
+        expect((app.errors[0] as any).code).toBe("EFFECT_RESTORE");
+        expect((app.errors[0] as any).message).toContain("Saved starts fresh");
+      } finally {
+        console.error = original;
+      }
+    });
+
+    test("the component's own `restore` shapes what comes back, and `restore: false` opts out", async () => {
+      const snapshot = { count: 9, loads: 5, starts: 1, since: "1970-01-01T00:00:00.000Z" };
+      const trimmed = await mount(
+        Hypen.component(define((model) => ({ ...model, count: 0 }))).make({
+          store: memoryStore(new Map([["saved", snapshot]])),
+          actions: [],
+        })
+      );
+      await tick();
+      expect(trimmed.state()).toMatchObject({ count: 0, starts: 1 });
+
+      const fresh = await mount(
+        Hypen.component(define(false)).make({
+          store: memoryStore(new Map([["saved", snapshot]])),
+          actions: [],
+        })
+      );
+      await tick();
+      expect(fresh.state()).toMatchObject({ count: 0, starts: 1 });
+      expect(fresh.errors).toEqual([]);
+    });
+
+    test("state restored into a live instance (a resumed session) replaces the Model", async () => {
+      loads = 0;
+      const app = await mount(Hypen.component(define()).make({ actions: ["ClickedIncrement"] }));
+      await app.dispatch("ClickedIncrement");
+      // What RemoteSession does on reconnect, and what restore() in onReconnect does.
+      app.instance.updateState({ count: 40, loads: 0, starts: 1, since: "2026-01-01T00:00:00.000Z" });
+      // An action arriving while the restore mounts is applied to the restored Model.
+      await app.dispatch("ClickedIncrement");
+      await tick();
+      expect(app.state()).toMatchObject({ count: 41, starts: 1, since: "2026-01-01T00:00:00.000Z" });
+      expect(app.state().loads).toBeGreaterThan(1);
+      expect(app.errors).toEqual([]);
+    });
+
+    test("a partial update keeps the other fields; fields outside the Model pass through", async () => {
+      const app = await mount(Hypen.component(define()).make({ actions: ["ClickedIncrement"] }));
+      await app.dispatch("ClickedIncrement");
+      app.instance.updateState({ count: 7, __location: "/a" });
+      await tick();
+      expect(app.state()).toMatchObject({ count: 7, starts: 1, __location: "/a" });
+    });
+
+    test("a live update that does not decode is ignored and reported", async () => {
+      const app = await mount(Hypen.component(define()).make({ actions: ["ClickedIncrement"] }));
+      await app.dispatch("ClickedIncrement");
+      const original = console.error;
+      console.error = () => {};
+      try {
+        app.instance.updateState({ count: "many" });
+        await tick();
+      } finally {
+        console.error = original;
+      }
+      expect(app.state().count).toBe(1);
+      expect((app.errors[0] as any).code).toBe("EFFECT_RESTORE");
+      await app.dispatch("ClickedIncrement");
+      expect(app.state().count).toBe(2);
+    });
+  });
+
   test("an action's `animate:` stamp lands on the state write its Message causes", async () => {
     const handlers = new Map<string, (action: any) => unknown>();
     const flushes: Array<{ paths: string[]; animation: unknown }> = [];

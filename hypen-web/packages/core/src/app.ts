@@ -232,6 +232,21 @@ export interface BindContext<T> {
 export type BindHandler<T> = (ctx: BindContext<T>) => boolean | void;
 
 /**
+ * Context passed to an `onStateUpdate` handler: the fields about to be merged
+ * into state.
+ */
+export interface StateUpdateContext<T> {
+  patch: Partial<T>;
+  state: T;
+  context: GlobalContext;
+}
+
+/**
+ * Intercepts an external state merge. `true` claims it (no default merge).
+ */
+export type StateUpdateHandler<T> = (ctx: StateUpdateContext<T>) => boolean | void;
+
+/**
  * Handler called when an error occurs in the module
  */
 export type ErrorHandler<T> = (ctx: ErrorContext<T>) => ErrorHandlerResult | Promise<ErrorHandlerResult>;
@@ -296,6 +311,17 @@ export interface HypenModuleDefinition<T = unknown> {
      * direct mutation it would never see.
      */
     onBind?: BindHandler<T>;
+    /**
+     * Intercepts state that arrives from outside the module's own handlers:
+     * a snapshot a `StateStore` loaded after the module was created, the
+     * state a resumed session was suspended with, a sibling module's
+     * `setState`. Return `true` to claim it: the default merge into state is
+     * skipped. Return nothing to let it merge as usual.
+     *
+     * The snapshot a `StateStore` has at creation is not passed here: it is
+     * already in `state` when `onCreated` runs.
+     */
+    onStateUpdate?: StateUpdateHandler<T>;
   };
 }
 
@@ -1454,7 +1480,7 @@ export class HypenModuleInstance<T extends object = any> {
     if (stored) {
       // Merge stored over initialState, then apply to live state
       const merged = { ...this.definition.initialState, ...stored };
-      Object.assign(this.state, merged); // triggers re-render via proxy
+      this.updateState(merged); // triggers re-render via proxy
     } else {
       // First time with this key — save current state
       const snapshot = getStateSnapshot(this.state);
@@ -1598,6 +1624,15 @@ export class HypenModuleInstance<T extends object = any> {
    * Update state directly (merges with existing state)
    */
   updateState(patch: Partial<T>): void {
+    const onStateUpdate = this.definition.handlers.onStateUpdate;
+    if (onStateUpdate && !this.isDestroyed) {
+      const claimed = onStateUpdate({
+        patch,
+        state: this.state,
+        context: this.createGlobalContextAPI(),
+      });
+      if (claimed === true) return;
+    }
     Object.assign(this.state, patch);
   }
 }

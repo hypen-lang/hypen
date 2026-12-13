@@ -52,3 +52,34 @@ describe("handlers.onBind", () => {
     expect(errors).toHaveLength(1);
   });
 });
+
+describe("handlers.onStateUpdate", () => {
+  const make = (onStateUpdate?: (ctx: { patch: any; state: any }) => boolean | void) => {
+    const engine = { setModule() {}, registerModule() {}, updateStateSparse() {}, onAction() {} } as unknown as IEngine;
+    const definition = app.defineState({ name: "", seen: [] as string[] }).build();
+    if (onStateUpdate) definition.handlers.onStateUpdate = onStateUpdate;
+    return new HypenModuleInstance(engine, definition);
+  };
+
+  test("without it, updateState merges", () => {
+    const instance = make();
+    instance.updateState({ name: "Ada" });
+    expect(instance.getLiveState().name).toBe("Ada");
+  });
+
+  test("returning true claims the update", () => {
+    const instance = make(({ patch, state }) => {
+      state.seen.push(Object.keys(patch).join());
+      return true;
+    });
+    instance.updateState({ name: "Ada" });
+    expect(instance.getLiveState().name).toBe("");
+    expect([...instance.getLiveState().seen]).toEqual(["name"]);
+  });
+
+  test("returning nothing lets it merge", () => {
+    const instance = make(() => {});
+    instance.updateState({ name: "Ada" });
+    expect(instance.getLiveState().name).toBe("Ada");
+  });
+});

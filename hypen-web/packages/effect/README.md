@@ -64,6 +64,7 @@ host that draws nothing. So Commands, Subscriptions, queries, providers and
 | state `@{state.field}` | the Model, encoded to JSON by the Model Schema |
 | `onCreated` … `onDestroyed` | the mount's Scope: Layers built, fibers interrupted |
 | `onActivated` / `onDeactivated` | optional `lifecycle` Messages |
+| `StateStore`, session resume | the component mounts from the saved Model |
 | `.bind(@state.field)` | a Message, through `bind` |
 | `context.router`, `context.device`, … | the `HypenContext` service |
 
@@ -106,6 +107,7 @@ action it arrives as the `cause` of Hypen's `ActionError`):
 | `EFFECT_BIND` | a `.bind` control changed with no `bind` entry for its path |
 | `EFFECT_MOUNT` | a Layer failed to build |
 | `EFFECT_CRASH` | `update` threw, or a Command died instead of returning a Message. The last Model stays on screen. |
+| `EFFECT_RESTORE` | saved state did not decode to the Model. Not fatal: the component starts fresh, or ignores a live update. |
 | `EFFECT_MODEL` | the Model could not be encoded to JSON |
 
 ## Payloads
@@ -149,6 +151,39 @@ const GoHome = Command.make("GoHome", {}, () =>
 `hypen.current` is the `GlobalContext` of the latest activation or action:
 `router`, `device`, `getModule`, `emit`, `on`.
 
+## Persistence and session restore
+
+Hypen's persistence works on the Model:
+
+```ts
+Hypen.component(CartLogic).make({
+  store: myStateStore,          // what `.persist(store)` is for a plain module
+  onDisconnect: ({ state, session }) => { … },
+  onReconnect: ({ session, restore }) => { … restore(saved) … },
+  view: …,
+})
+```
+
+- **What is saved** is the Model's JSON encoding, exactly what state shows.
+- **A `StateStore` snapshot** and **a resumed Remote UI session** (in memory,
+  or a hibernated host's snapshot) mount the component from the saved Model
+  instead of `init`'s. Without `onReconnect`, a resumed session restores what
+  it was suspended with.
+- **`init`'s Commands run again** on a restore, so data is fetched afresh;
+  mark the ones already reflected in the Model with `Command.skipOnRestore`.
+  Subscriptions restart from the restored Model.
+- **The component's own `restore`** option is honoured as in Effect UI:
+  `restore: (model) => …` shapes what comes back (clear `saving: true`, drop a
+  secret), and `restore: false` always starts from `init`.
+- **A snapshot that no longer decodes** (the Model's Schema changed) is
+  reported as `EFFECT_RESTORE` and the component starts fresh. Give new
+  fields a decoding default in the Schema to carry old snapshots over.
+- **State written from outside while the module is live** (a sibling's
+  `context.getModule("cart").setState({ … })`, `restore()` in a handler) is
+  merged over the current Model, decoded, and the component is mounted again
+  from it; in-flight Commands of the old mount are interrupted. Prefer
+  sending a Message when you can.
+
 ## Testing
 
 Test the logic with `Story` from `effect/ui/testing` on `module.logic`; no
@@ -166,10 +201,8 @@ expect(app.state()).toEqual({ count: 5, step: 5 })
 ## Limits
 
 - The Model must be a `Schema.Struct` and Messages a `UiSchema.TaggedEnum`.
-- State starts empty and is filled when the instance is created, so render
-  after `instance.waitForReady()`.
-- Hypen's state persistence (`.persist(store)`, session restore) is not wired
-  to the Model yet.
+- Every Model field is `null` in state until the instance is created, so
+  render after `instance.waitForReady()`.
 - `.sortable().bind(@state.list)` writes state directly; use
   `.onSort(${actions.Reordered})` and reorder in `update`.
 - `h.isRunning(Command)` has no template equivalent; keep a `saving` flag in

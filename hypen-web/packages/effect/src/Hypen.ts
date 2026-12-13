@@ -19,8 +19,12 @@
  */
 import {
   type BindContext,
+  type DisconnectHandler,
+  type ExpireHandler,
   type GlobalContext,
   type HypenModuleDefinition,
+  type ReconnectHandler,
+  type StateStore,
 } from "@hypen-space/core";
 import { Cause, Context, Effect, Exit, Layer, Schema, Scope } from "effect";
 import { type Component, Renderer } from "effect/ui";
@@ -133,6 +137,20 @@ export type MakeOptions<Props, Model, Msg, Events, R> = {
   readonly onEvent?: ((event: Events, context: GlobalContext) => void) | undefined;
   /** Hypen's route-level persistence for this module. Default `true`. */
   readonly persist?: boolean | undefined;
+  /**
+   * Saves the Model across sessions, as `.persist(store)` does for a plain
+   * module. What is stored is the Model's JSON encoding; loading it mounts
+   * the component from that Model instead of `init`'s.
+   */
+  readonly store?: StateStore<Record<string, unknown>> | undefined;
+  /**
+   * Session hooks of a Remote UI module, passed through. `state` is the
+   * Model's JSON encoding, and `restore(saved)` mounts from it. Without
+   * `onReconnect`, a resumed session restores what it was suspended with.
+   */
+  readonly onDisconnect?: DisconnectHandler<Record<string, unknown>> | undefined;
+  readonly onReconnect?: ReconnectHandler<Record<string, unknown>> | undefined;
+  readonly onExpire?: ExpireHandler | undefined;
 } & ({} extends Props
   ? { readonly props?: Props | ((context: GlobalContext) => Props) | undefined }
   : {
@@ -278,6 +296,8 @@ function define(
 
   const modelJson = Schema.toCodecJson(logic.model as Schema.Codec<unknown, unknown>);
   const encodeModel = Schema.encodeSync(modelJson);
+  const decodeModel = Schema.decodeUnknownSync(modelJson);
+  const modelKeys = Object.keys(modelFields);
   const decoders = new Map<string, (input: unknown) => unknown>();
   const decoderOf = (tag: string) => {
     let decode = decoders.get(tag);
@@ -382,6 +402,9 @@ ${row(makeRefs("item"))}
     crashed: HypenEffectError | undefined;
     private scope: Scope.Closeable | undefined;
     private last: Record<string, unknown> | undefined;
+    private props: unknown;
+    /** Which mount is current: a restore replaces it, and the old one must stay quiet. */
+    private generation = 0;
     /** True while a handler is running and can throw the crash itself. */
     private dispatching = false;
     private closed = false;
@@ -389,32 +412,41 @@ ${row(makeRefs("item"))}
     constructor(
       readonly state: Record<string, unknown>,
       public context: GlobalContext
-    ) {}
-
-    mount(): Promise<void> {
-      const bridge = this;
-      const props =
+    ) {
+      this.props =
         typeof options.props === "function"
-          ? (options.props as (context: GlobalContext) => unknown)(this.context)
+          ? (options.props as (context: GlobalContext) => unknown)(context)
           : (options.props ?? {});
+    }
+
+    /** Mounts the logic: from `init`, or from `restored` when given. */
+    mount(restored?: Record<string, unknown>): Promise<void> {
+      const bridge = this;
+      const generation = ++this.generation;
       const scope = Effect.runSync(Scope.make());
       this.scope = scope;
+      this.root = undefined;
+      this.last = undefined;
+      this.crashed = undefined;
+
+      const mounted = restored === undefined ? logic : startingFrom(logic, restored);
 
       const hypen = Layer.succeed(HypenContext, {
         get current() {
           return bridge.context;
         },
       });
-      const host = Renderer.layer(makeHost(() => this.sync()));
+      const current = () => generation === this.generation;
+      const host = Renderer.layer(makeHost(() => current() && this.sync()));
       const layers = options.layer
         ? Layer.mergeAll(host, hypen, Layer.provide(options.layer, hypen))
         : Layer.mergeAll(host, hypen);
 
       const program = Effect.gen(function* () {
         const services = yield* Layer.buildWithScope(layers, scope);
-        return yield* Renderer.mount(logic, props as never, makeHost(() => {}).createElement("", {}), {
+        return yield* Renderer.mount(mounted, bridge.props as never, makeHost(() => {}).createElement("", {}), {
           fallback: (failure) => {
-            bridge.crash(failure.cause);
+            if (current()) bridge.crash(failure.cause);
             return null as never;
           },
           ...(options.onEvent
@@ -423,23 +455,98 @@ ${row(makeRefs("item"))}
         }).pipe(Effect.provideService(Scope.Scope, scope), Effect.provide(services));
       });
 
-      this.ready = Effect.runPromiseExit(program as Effect.Effect<Renderer.Root<any, any, any>, unknown>).then(
+      return Effect.runPromiseExit(program as Effect.Effect<Renderer.Root<any, any, any>, unknown>).then(
         (exit) => {
+          if (!current() || this.closed) {
+            Effect.runFork(Scope.close(scope, Exit.void));
+            return;
+          }
           if (Exit.isFailure(exit)) {
-            this.close();
+            this.closeScope();
             throw new HypenEffectError(
               "EFFECT_MOUNT",
               `${name}: could not mount. ${pretty(exit.cause)}\nA Layer given to make({ layer }) failed to build, or the component needs a service no Layer provides.`,
               { context: { component: name }, cause: Cause.squash(exit.cause) }
             );
           }
-          if (this.closed) return;
           this.root = exit.value;
           if (this.crashed) throw this.crashed;
           this.sync();
         }
       );
-      return this.ready;
+    }
+
+    /**
+     * Replaces the Model with a saved one by mounting again from it: Effect
+     * UI has no "set Model", and this is what its own history restore does.
+     * Commands and Subscriptions of the old mount are interrupted; `init`'s
+     * Commands run again unless marked `Command.skipOnRestore`.
+     *
+     * `patch` is merged over the current Model's encoding, so a partial
+     * update (a sibling's `setState({ count: 5 })`) keeps the other fields.
+     */
+    restore(patch: Record<string, unknown>): void {
+      if (this.closed) return;
+      const failed = (error: unknown) =>
+        this.report(
+          error instanceof HypenEffectError
+            ? error
+            : new HypenEffectError("EFFECT_MOUNT", `${name}: could not mount again after a restore: ${String(error)}`, {
+                context: { component: name },
+                cause: error,
+              })
+        );
+      // Still mounting (the first time, or from an earlier restore): this
+      // one applies to whatever that mount produces.
+      if (!this.root && !this.crashed) {
+        this.ready = this.ready.catch(() => {}).then(() => {
+          if (this.root || this.crashed) this.restore(patch);
+        });
+        return;
+      }
+      const model = this.root?.model();
+      let base: Record<string, unknown> = {};
+      if (model !== undefined) {
+        try {
+          base = encodeModel(model) as Record<string, unknown>;
+        } catch {
+          // An unencodable Model was already reported by sync().
+        }
+      }
+      // A patch that doesn't decode leaves the running component alone.
+      const restored = this.decodeSaved({ ...base, ...patch }, "is ignored");
+      if (restored === undefined) return;
+      // Unmounted from this moment, so an action that arrives while the new
+      // mount builds waits for it instead of reaching the old Model.
+      this.closeScope();
+      this.crashed = undefined;
+      this.ready = this.mount(restored).catch(failed);
+    }
+
+    /**
+     * The Model a saved JSON encoding stands for, or `undefined` when it
+     * cannot be used. That is reported, never thrown: a stale snapshot must
+     * not keep the app from starting.
+     */
+    decodeSaved(saved: Record<string, unknown>, otherwise: string): Record<string, unknown> | undefined {
+      const keep = logic.definition.restore as false | ((model: unknown, props: unknown) => unknown) | undefined;
+      // The component opted out of restoring, as it would for history.
+      if (keep === false) return undefined;
+      try {
+        const model = decodeModel(saved) as Record<string, unknown>;
+        return (keep ? keep(model, this.props) : model) as Record<string, unknown>;
+      } catch (cause) {
+        this.report(
+          new HypenEffectError(
+            "EFFECT_RESTORE",
+            `${name}: saved state does not decode to the Model and ${otherwise}.\n${
+              cause instanceof Error ? cause.message : String(cause)
+            }\n  saved: ${preview(saved)}\nThis is expected once after the Model's Schema changes. To carry old snapshots over, give the new fields a decoding default in the Schema.`,
+            { context: { component: name, saved }, cause }
+          )
+        );
+        return undefined;
+      }
     }
 
     /** Sends a Message and reads the Model `update` returned, synchronously. */
@@ -525,12 +632,18 @@ ${row(makeRefs("item"))}
       }
     }
 
+    private closeScope(): void {
+      const scope = this.scope;
+      this.scope = undefined;
+      this.root = undefined;
+      if (scope) Effect.runFork(Scope.close(scope, Exit.void));
+    }
+
     close(): void {
       if (this.closed) return;
       this.closed = true;
-      const scope = this.scope;
-      this.scope = undefined;
-      if (scope) Effect.runFork(Scope.close(scope, Exit.void));
+      this.generation++;
+      this.closeScope();
     }
   }
 
@@ -590,31 +703,62 @@ ${row(makeRefs("item"))}
     name,
     actions: [...exposed],
     stateKeys: Object.keys(modelFields),
-    initialState: {},
+    // Every Model field, as `null` until the component mounts. The keys
+    // have to be here: Hypen restores a session snapshot only into fields
+    // the initial state declares, and `null` accepts any saved value. The
+    // real check is the Model Schema's, when the snapshot is decoded.
+    initialState: Object.fromEntries(modelKeys.map((key) => [key, null])),
     ...(template !== undefined ? { template } : {}),
     ...(options.persist !== undefined ? { persist: options.persist } : {}),
+    ...(options.store ? { stateStore: options.store } : {}),
     handlers: {
       onAction: onAction as never,
       onCreated: (state, context) => {
         const bridge = new Bridge(state, context!);
         bridges.set(state, bridge);
-        return bridge.mount();
+        // A StateStore loads its snapshot into state before onCreated runs.
+        // So does a resumed session, through `initialState`. Either way a
+        // Model field that is no longer the `null` placeholder was saved.
+        const saved = modelKeys.some((key) => state[key] != null)
+          ? bridge.decodeSaved({ ...state }, `${name} starts fresh`)
+          : undefined;
+        bridge.ready = bridge.mount(saved);
+        return bridge.ready;
       },
       onActivated: (state, context) => {
         const bridge = bridgeOf(state);
         bridge.context = context!;
-        if (options.lifecycle?.activated !== undefined) bridge.send(options.lifecycle.activated);
+        const message = options.lifecycle?.activated;
+        if (message === undefined) return;
+        // A restore may be mounting again; the Message waits for it.
+        return bridge.root ? bridge.send(message) : bridge.ready.then(() => bridge.send(message));
       },
       onDeactivated: (state) => {
         const bridge = bridgeOf(state);
-        if (options.lifecycle?.deactivated !== undefined && !bridge.crashed) {
-          bridge.send(options.lifecycle.deactivated);
-        }
+        const message = options.lifecycle?.deactivated;
+        if (message === undefined || bridge.crashed) return;
+        return bridge.root ? bridge.send(message) : bridge.ready.then(() => bridge.send(message));
       },
       onDestroyed: (state) => {
         bridges.get(state)?.close();
         bridges.delete(state);
       },
+      onStateUpdate: ({ patch, state }) => {
+        const bridge = bridges.get(state);
+        if (!bridge) return;
+        const forModel: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(patch)) {
+          // Fields the Model doesn't have (a router's location key, say)
+          // are Hypen's own and go straight to state.
+          if (modelKeys.includes(key)) forModel[key] = value;
+          else state[key] = value;
+        }
+        if (Object.keys(forModel).length > 0) bridge.restore(forModel);
+        return true;
+      },
+      ...(options.onDisconnect ? { onDisconnect: options.onDisconnect } : {}),
+      ...(options.onReconnect ? { onReconnect: options.onReconnect } : {}),
+      ...(options.onExpire ? { onExpire: options.onExpire } : {}),
       onBind: ({ path, value, state, context }: BindContext<Record<string, unknown>>) => {
         const toMessage = options.bind?.[path];
         if (!toMessage) {
@@ -636,6 +780,33 @@ ${row(makeRefs("item"))}
     value: logic,
     enumerable: false,
   }) as HypenEffectModule<any, any, any, any, any>;
+}
+
+/**
+ * The same logic, starting from `model` instead of `init`'s. `init` still
+ * runs, for the Commands it issues; the ones marked `Command.skipOnRestore`
+ * are dropped, as history restore drops them.
+ */
+function startingFrom<L extends Component.Members<string, any, any, any, any, any, never, any>>(
+  logic: L,
+  model: unknown
+): L {
+  return new Proxy(logic, {
+    get(target, prop, receiver) {
+      if (prop !== "init") return Reflect.get(target, prop, receiver);
+      return (props: unknown) => {
+        const next = target.init(props) as unknown;
+        if (isRecord(next) && Array.isArray(next.commands)) {
+          return {
+            ...next,
+            model,
+            commands: next.commands.filter((command) => !(command as { skipOnRestore?: boolean }).skipOnRestore),
+          };
+        }
+        return model;
+      };
+    },
+  });
 }
 
 function preview(value: unknown): string {

@@ -18,6 +18,8 @@ export type HypenEffectErrorCode =
   | "EFFECT_MOUNT"
   /** `update`, a Command or a Subscription died and the component stopped. */
   | "EFFECT_CRASH"
+  /** Saved state did not decode to the Model; the component started fresh. */
+  | "EFFECT_RESTORE"
   /** The Model could not be written to Hypen state as JSON. */
   | "EFFECT_MODEL";
 

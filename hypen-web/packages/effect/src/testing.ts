@@ -33,6 +33,8 @@ export interface Harness {
   readonly destroy: () => Promise<void>;
   /** Every error the module reported, in order, including background ones. */
   readonly errors: ReadonlyArray<unknown>;
+  /** The module instance, for what a host does to it directly (`updateState`). */
+  readonly instance: HypenModuleInstance<any>;
   /** The actions the module exposes to the UI. */
   readonly actions: ReadonlyArray<string>;
   readonly context: HypenGlobalContext;
@@ -76,7 +78,10 @@ export const mount = async (
   const settle = async (run: () => unknown) => {
     const before = errors.length;
     await run();
-    if (errors.length > before) throw unwrap(errors[before]);
+    // A restore that could not be used is reported, and the module carries
+    // on from `init`: it is in `errors`, not a failure of what just ran.
+    const raised = errors.slice(before).map(unwrap).find((e) => !(e instanceof HypenError && e.code === "EFFECT_RESTORE"));
+    if (raised !== undefined) throw raised;
   };
   await settle(() => instance.waitForReady());
   if (options?.activate !== false) await settle(() => instance.activate());
@@ -102,6 +107,7 @@ export const mount = async (
     deactivate: () => settle(() => instance.deactivate()),
     destroy: () => settle(() => instance.destroy()),
     errors,
+    instance,
     actions: module.actions,
     context,
   };
