@@ -182,9 +182,41 @@ By default all connected clients mirror one scene: an action dispatched in
 one browser tab (or on a connected device) is replayed to every other
 client.
 
+#### WASM modules in `hypen dev`
+
+Modules declared in `hypen.json` — [`wasm.packages`](/docs/tooling/configuration#wasm-packages) and `wasm.modules.<Name>.component` — run in the same server as the app's own modules. The banner lists each package with the names the app's templates may use:
+
+```text
+  Package:    ./modules/checkout (built from source): Cart, Checkout, Pricing — use Checkout {}
+```
+
+- A package marked `"source": true` is built when the server starts, and rebuilt and hot-reloaded when a file of its module project changes. A build error is printed and the previous build keeps running.
+- A changed `.wasm`, template or grant of a module that is already running is hot-reloaded in place.
+- **`hypen add` and `hypen remove` in another terminal are applied to the running server.** A module cannot be added to or taken out of a live server piecemeal, so the dev server replaces its server as a whole: the new configuration is resolved first (manifests, lock, grants, name collisions, source builds), and only then is the running server stopped and the new one started. Open pages reconnect with a fresh session. A configuration that does not resolve is printed and nothing changes; if the new server fails to start, the previous one is started again.
+- If the project's `@hypen-space/server` is older than the CLI and lacks something the session needs, `hypen dev` stops before starting with `SERVER_OUTDATED`: `Update @hypen-space/server (project has X; this CLI needs ≥ Y for …)`.
+
+#### Server-entry projects
+
 For server-based projects (`hypen.json` `entry` is a `.ts`/`.js` script),
 `hypen dev` runs that script with `bun --hot` and passes the port as the
 `PORT` environment variable.
+
+The script builds its own `RemoteServer`, so `hypen.json`'s WASM modules are **not** loaded into it automatically. `hypen dev` resolves them exactly as it does for a component project (source packages built, lock and drift checked, grants and namespaces applied), writes the result to `.hypen/hosted.json` and passes that file's path to the script in **`HYPEN_HOSTED_MANIFEST`**. Add these lines to the script, before `listen()`:
+
+```typescript
+import { readFileSync } from "node:fs";
+import { wasmModule } from "@hypen-space/server";
+
+// Hosted (WASM) modules declared in hypen.json — resolved by `hypen dev`.
+const hosted = process.env.HYPEN_HOSTED_MANIFEST
+  ? JSON.parse(readFileSync(process.env.HYPEN_HOSTED_MANIFEST, "utf8"))
+  : { modules: [], components: [] };
+server.wasmModules(hosted.modules.map((m) => wasmModule(m))).components(hosted.components);
+```
+
+Each entry of `modules` is the options object of `wasmModule()` (absolute paths, the recorded grants, the package's namespaced names); `components` is what `RemoteServer.components()` takes. Until the script reads the variable, the dev banner says the modules are not loaded and prints the snippet; `hypen add` prints it too. When `hypen.json`'s `wasm` section changes, the manifest is resolved again and — only if that succeeds — the script is restarted with it.
+
+The variable is set by `hypen dev` only. Outside it (a production start with `bun dist/main.js`) either point `HYPEN_HOSTED_MANIFEST` at a manifest you ship, or load the packages in code with `loadWasmPackage("<package>", { grants })` — see [WASM Modules](/docs/guide/wasm-modules).
 
 The server reserves paths under `/__hypen__/`. `GET /__hypen__/health`
 returns `{"status":"ok","server":"hypen-remote"}`; session stats at
@@ -242,6 +274,17 @@ The build works in a private directory and swaps the finished output into `<outD
 
 The language comes from the project: a `Cargo.toml` means Rust (needs `cargo` and `rustup target add wasm32-wasip2`), a `go.mod` means Go (needs TinyGo 0.39 or newer and `wit-bindgen-go`), anything else is TypeScript (needs `@bytecodealliance/jco`: `bun add -d @bytecodealliance/jco@1.42.0`). Set `"wasm": { "language": "ts" | "go" | "rust" }` in `hypen.json` to choose explicitly; that is required when the project has both a `Cargo.toml` and a `go.mod`. A build compiles one language: a component whose only module is written in another one fails the build instead of being emitted without its module.
 
+**Go is experimental.** The Go path is not exercised in CI with a real TinyGo, and the build says so when it starts. What a Go module gets today:
+
+| | Go module from `core.NewApp()` | Go `package main` implementing the WIT exports itself |
+|---|---|---|
+| State, actions, lifecycle | yes | yes (yours to implement) |
+| `reads` / `dispatches` (other modules) | **not available**: the world Go modules are built against has no `hypen:engine/state`. Granting them prints a warning | **not available** (same reason) |
+| `storage` | no storage API. Granting it prints a warning | declared in the generated bindings (`hypen:storage/*`); not exercised |
+| `http` (deferred HTTP) | **not available** | **not available** |
+
+Granting `http` to a Go module fails the build with `CAPABILITY_UNSUPPORTED` ("Deferred HTTP is not available to Go modules yet") before any toolchain is run: the Go bindings and shim have no `hypen:http/deferred` support. Write the module that calls the API in TypeScript or Rust.
+
 The runtime is deny-by-default: a module can't read or dispatch to other modules, gets only `local` storage and has no outbound HTTP unless `hypen.json` grants it under `wasm.modules`:
 
 ```json
@@ -297,10 +340,12 @@ Installs a [module package](/docs/guide/wasm-modules) into the app in the curren
 | npm package | `@acme/checkout`, `@acme/checkout@^1.2`, `file:../checkout/dist/pack` | Added with the project's package manager — `bun`, `npm`, `pnpm` or `yarn`, from `packageManager` in `package.json`, else the lockfile, else Bun — with lifecycle scripts **disabled** (`--ignore-scripts`). The manifest is found through the package's `"hypen": { "modules": … }` |
 | directory | `./vendor/checkout` | Used where it is |
 | manifest | `./vendor/checkout/hypen-modules.json` | Used where it is |
-| tarball | `./checkout-1.2.0.tgz` | Extracted into a fresh `./hypen_modules/<name>/` (commit it). Entries that would land outside it, and links, are refused |
+| tarball | `./checkout-1.2.0.tgz` | Extracted into a fresh `./hypen_modules/<name>/` (commit it). Entries that would land outside it, links and device files are refused, and the archive is bounded (256 MB compressed, 512 MB unpacked, 10,000 entries) |
 | already installed | `@acme/checkout` | Reviewed again in place — run it after an upgrade |
 
-It verifies the manifest and each component's hash, prints the package and what each module requests, and records the decision: one `hypen.json` entry under `wasm.packages` (the file's formatting is kept) and the reviewed version, hashes and requests in `hypen.lock.json`.
+It verifies the manifest and each component's hash, prints the package and what each module requests, and records the decision: one `hypen.json` entry under `wasm.packages` (the file's formatting is kept) and the reviewed version, hashes and requests in `hypen.lock.json`. If either file was changed by something else while the command was waiting for an answer, nothing is written (`CONFIG_CHANGED`): run it again.
+
+`<package>` is passed to the package manager as one argument, never through a shell, and one that looks like an option (`--registry=…`) is refused. A `hypen dev` that is running picks the new package up by itself. In a [server-entry project](#server-entry-projects) the command also prints the lines that load it in the server script.
 
 | Flag | Meaning |
 |------|---------|
@@ -326,7 +371,9 @@ Only the names a package **exports** (by default its entry) become names in the 
   Hint: decide each one with flags: --yes (grant exactly what is requested), --grant <capability> / --deny <capability> …
 ```
 
-Errors carry a stable code: `SPEC_NOT_FOUND`, `PACKAGE_NOT_HYPEN`, `MANIFEST_INVALID`, `MANIFEST_VERSION_UNSUPPORTED`, `MANIFEST_PATH_ESCAPES`, `INTEGRITY_MISMATCH`, `COMPONENT_INVALID`, `MODULE_NAME_COLLISION` (an exported name, or two packages with one namespace), `RENAME_UNSOUND`, `NAMING_INVALID` (a `map` that cannot apply), `MAP_TARGET_UNKNOWN`, `NOT_EXPORTED`, `TEMPLATE_INVALID`, `ONLY_INCOMPLETE`, `UNGRANTED_IMPORT`, `CONSENT_REQUIRED`, `FLAG_INVALID`, `TARBALL_UNSAFE`, `TARBALL_INVALID`, `CONFIG_INVALID`, `CONFIG_NOT_WRITABLE`, `TOOL_FAILED` (the package manager; its stderr is shown).
+Errors carry a stable code: `SPEC_NOT_FOUND`, `PACKAGE_NOT_HYPEN`, `MANIFEST_INVALID`, `MANIFEST_VERSION_UNSUPPORTED`, `MANIFEST_PATH_ESCAPES`, `INTEGRITY_MISMATCH`, `COMPONENT_INVALID`, `MODULE_NAME_COLLISION` (an exported name, or two packages with one namespace), `RENAME_UNSOUND`, `NAMING_INVALID` (a `map` that cannot apply), `MAP_TARGET_UNKNOWN`, `NOT_EXPORTED`, `TEMPLATE_INVALID`, `ONLY_INCOMPLETE`, `UNGRANTED_IMPORT`, `CONSENT_REQUIRED`, `FLAG_INVALID`, `TARBALL_UNSAFE`, `TARBALL_INVALID`, `CONFIG_INVALID`, `CONFIG_NOT_WRITABLE`, `CONFIG_CHANGED`, `TOOL_FAILED` (the package manager; its stderr is shown).
+
+Messages name a package's modules the way its author did — `"Cart" of @acme/checkout` — and add the namespaced name it is installed under (`AcmeCheckout__Cart`) only as a detail.
 
 ### `hypen remove`
 
@@ -334,7 +381,7 @@ Errors carry a stable code: `SPEC_NOT_FOUND`, `PACKAGE_NOT_HYPEN`, `MANIFEST_INV
 hypen remove <package | Module> [--uninstall]
 ```
 
-Removes a package's `hypen.json` entry and its `hypen.lock.json` record. Given the name of one installed module or component, only that one is dropped (refused when something that stays still uses it). Files are never deleted: a package directory or an extracted tarball stays where it is, and the npm dependency is removed only with `--uninstall` (in a terminal the command asks).
+Removes a package's `hypen.json` entry and its `hypen.lock.json` record (after `hypen add` then `hypen remove`, `hypen.json` is byte-for-byte what it was). Given the name of one installed module or component, only that one is dropped (refused when something that stays still uses it). Files are never deleted: a package directory or an extracted tarball stays where it is, and the npm dependency is removed only with `--uninstall` (in a terminal the command asks).
 
 ### `hypen modules`
 

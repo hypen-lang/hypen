@@ -100,11 +100,11 @@ Under `hypen dev` and `@hypen-space/server`, a request to `localhost` or a priva
 | `as` | `{ "Name": "New" }` | none | Install the exported name `Name` under another name |
 | `map` | `{ "Module": { "Name": "AppModule" } }` | none | Where `Module` of the package reads or dispatches to `Name` (a module the app provides), use the app's `AppModule`. Grants stay written with `Name` |
 | `namespace` | string | from the package's name (`@acme/checkout` → `AcmeCheckout`) | The namespace the package's internal (non-exported) names are installed under, as `<namespace>__<Name>`. Only needed when two packages derive the same one |
-| `source` | boolean | `false` | The key is a module *project* in this repository: `hypen dev` / `hypen build` build it, and `hypen dev` rebuilds it on change |
+| `source` | boolean | `false` | The key is a module *project* in this repository: `hypen dev` / `hypen build` build it, and `hypen dev` rebuilds it on change. A Go module project is [experimental](/docs/tooling/cli#hypen-build---target-wasm) |
 | `trust` | `"requested"`, `"explicit"` | `"requested"` for `source` | `source` only. `"requested"`: its modules get what they declare in their own `hypen.json`; `"explicit"`: only `grants` |
 | `fallback` | path | none | `source` only: a built package to use when the toolchain is missing or `HYPEN_NO_SOURCE_BUILD=1` |
 
-Installed packages are checked on every `hypen dev` / `hypen build` against `hypen.lock.json`, which records what was reviewed; see [Upgrades and drift](/docs/guide/wasm-modules#upgrades-and-drift). Commit both files.
+Adding or removing an entry while `hypen dev` runs is applied to the running server (all or nothing; open pages reconnect). Installed packages are checked on every `hypen dev` / `hypen build` against `hypen.lock.json`, which records what was reviewed; see [Upgrades and drift](/docs/guide/wasm-modules#upgrades-and-drift). Commit both files.
 
 Keys for a project that *builds* a package (see [Build and publish a package](/docs/guide/wasm-modules#build-and-publish-a-package)):
 
@@ -128,6 +128,8 @@ When `entry` is a `.ts` or `.js` path, the project is server-based: its modules 
 ```
 
 `hypen dev` runs the script with `bun --hot` and passes the port as `PORT`; `hypen build` bundles it to `dist/main.js` (run it with `bun dist/main.js`).
+
+`wasm.packages` and `wasm.modules.<Name>.component` are **not** applied to a server script automatically — the script owns the server. `hypen dev` resolves them and passes the result to the script in the `HYPEN_HOSTED_MANIFEST` environment variable (the path of `.hypen/hosted.json`); the script loads it with two lines. See [Server-entry projects](/docs/tooling/cli#server-entry-projects).
 
 ### Resolution
 

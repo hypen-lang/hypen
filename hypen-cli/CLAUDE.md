@@ -13,27 +13,38 @@ hypen-cli/
 ├── bin/
 │   └── hypen.ts              # CLI entry point (command dispatcher)
 ├── src/
-│   ├── index.ts              # Public API exports
+│   ├── index.ts              # Public API exports (dev + build); the package also exports ./dev and ./build-wasm
 │   ├── dev.ts                # Runtime-agnostic dev server wrapper
 │   ├── dev-bun.ts            # Bun.serve() dev server implementation
 │   ├── dev-node.ts           # Node.js dev server (RemoteServer on node:http)
+│   ├── dev-hosted.ts         # Hosted (WASM) modules in the dev server: load, watch, rebuild, hot reload, whole-set swap
+│   ├── dev-resolve.ts        # Project-local package resolution (importFromProject, local CLI hand-off)
+│   ├── dev-diagnostics.ts    # Template / reload error formatting for the dev loop
+│   ├── server-compat.ts      # Is the project's @hypen-space/server new enough? (HOSTED_FEATURES / probes → SERVER_OUTDATED)
+│   ├── hosted-manifest.ts    # Server-entry projects: resolved hosted declarations → .hypen/hosted.json + HYPEN_HOSTED_MANIFEST
 │   ├── node-ws.ts            # Minimal RFC 6455 server for dev-node
-│   ├── build-wasm.ts         # `hypen build --target wasm`: public entry, re-exports src/wasm/
+│   ├── build.ts              # `hypen build`: the static site (and the script-entry bundle)
+│   ├── build-wasm.ts         # `hypen build --target wasm` + the package commands: public entry, re-exports src/wasm/ and src/modules/
 │   ├── build-error.ts        # BuildError (code/module/file/field/tool/hint) + formatBuildError
+│   ├── project-config.ts     # readProjectConfig: hypen.json → dir / components / entry / outDir / raw wasm
 │   ├── wasm/                 # The wasm build (see "Wasm Build" below)
-│   ├── run.ts                # Android/iOS native runner
+│   ├── modules/              # `hypen add` / `remove` / `modules` / `pack` (see "Module packages" below)
+│   ├── init/                 # `hypen init` generators (typescript / go / kotlin)
+│   ├── check.ts, check-template.ts, theme.ts   # `hypen check` / `a11y` / `theme`
+│   ├── run.ts                # Android/iOS/desktop native runner
 │   ├── skills.ts             # AI agent skill installation
 │   ├── skill-content.ts      # Hypen DSL skill documentation
 │   ├── colors.ts             # ANSI color utilities
 │   └── studio/
 │       └── server.ts         # Studio subprocess launcher
 ├── studio-ui/                # React-based IDE (see studio-ui/CLAUDE.md)
-├── tests/                    # Bun test suite
-│   ├── cli.test.ts           # Command tests
-│   ├── dev.test.ts           # Dev server tests
-│   ├── device.test.ts        # Android/iOS runner tests
-│   ├── skills.test.ts        # Skill installation tests
-│   ├── studio.test.ts        # Studio command tests
+├── tests/                    # Bun test suite (one file per area; see "Tests" under Wasm Build)
+│   ├── cli.test.ts, cli-sweep.test.ts, help.test.ts   # Commands, flags, help
+│   ├── dev*.test.ts          # Dev servers (Bun, Node), diagnostics, live package add/remove
+│   ├── build-wasm.test.ts, wasm-*.test.ts            # The wasm build
+│   ├── module-packages.test.ts, modules-hardening.test.ts, package-names.test.ts
+│   ├── server-compat.test.ts, hosted-manifest.test.ts
+│   ├── example-wasm-*.test.ts                        # examples/wasm-{module,http,package}, booted
 │   └── wit-sync.test.ts      # vendored WIT == canonical (scripts/sync-wit.sh --check)
 ├── wit/, wit-v0_2/           # GENERATED from /wit, /wit-v0_2 by scripts/sync-wit.sh — do not edit
 ├── wit-tinygo/               # /wit + TinyGo-owned `tinygo-module` world & WASI deps (see its README.md)
@@ -56,17 +67,18 @@ bun bin/hypen.ts studio           # Test Studio IDE
 | Command | Purpose |
 |---------|---------|
 | `hypen init <name>` | Scaffold new project from template |
-| `hypen dev` | Dev server with hot reload |
+| `hypen dev` | Dev server with hot reload; hosts hypen.json's WASM modules / packages (built from source when `source: true`) |
 | `hypen build` | Production build (browser SPA) |
 | `hypen build --target wasm` | Portable build: per-module `.wasm` components + `.hypen` UI + `app.json`, runnable offline via `hypen-runtime --app` |
 | `hypen generate` | Generate `.hypen/components.generated.ts` |
-| `hypen add <package>` | Install a WASM module package (npm name, directory, manifest, `.tgz`); consent screen or `--yes` / `--grant` / `--deny`; writes `wasm.packages` + `hypen.lock.json` |
+| `hypen add <package>` | Install a WASM module package (npm name, directory, manifest, `.tgz`); consent screen or `--yes` / `--grant` / `--deny`; writes `wasm.packages` + `hypen.lock.json`; applied live by a running `hypen dev` |
 | `hypen remove <package\|Module>` | Undo `hypen add` (never deletes files; `--uninstall` removes the npm dependency) |
 | `hypen modules` (`list`) | Installed module packages: source, version, drift, granted vs requested |
 | `hypen pack` | Module project → npm-publishable package directory (`<outDir>/pack`); publishes nothing |
 | `hypen studio` | Launch Studio IDE |
 | `hypen test` | Launch Studio directly into Test Mode; boots a RemoteServer for the entry module when run inside a project, opens in connect-only mode otherwise |
-| `hypen run android\|ios` | Run on native device/simulator |
+| `hypen run android\|ios\|desktop` | Run on native device/simulator, or the desktop runner |
+| `hypen check` / `a11y` / `theme export` | Template + accessibility checks; design-token export |
 
 ## Architecture
 
@@ -189,11 +201,16 @@ exposes it to handlers as `context.http.send(request, { then, tag })` /
 performs it, and `then` is dispatched with an `HttpCompletion` payload. A
 refusal throws `ModuleHttpError` (`code`: `not-granted` when built without
 the grant — the message names `wasm.modules.<Name>.http` — or the WIT
-variant `permission-denied` / `invalid-request` / `limit-exceeded`). Go: the
-`tinygo-module` world declares the import (TinyGo links only what the code
-references, so ungranted Go modules are unaffected), but bindings are still
-generated with `--world module` and the Go shim has no helper — a Go module
-cannot use it through the CLI yet. Rust artifacts
+variant `permission-denied` / `invalid-request` / `limit-exceeded`). Go is
+**experimental and never built with a real TinyGo in CI**: the build prints
+`goBuilder.notice`, bindings are generated with `--world module` (storage
+imports only — no `hypen:engine/state`, no `hypen:http/deferred` bindings)
+and the app-mode shim's `GlobalContext` reports no siblings. So
+`goBuilder.checkCapabilities` (the `ModuleBuilder.checkCapabilities` hook,
+run before any toolchain lookup) throws `CAPABILITY_UNSUPPORTED` for `http`
+on a Go module and warns that `reads` / `dispatches` (and, in app mode,
+`storage`) have no effect. Do not describe Go as supporting more than that
+without building it with TinyGo. Rust artifacts
 come from `cargo --message-format=json`; a CLI-provisioned crate `wit/`
 (marked `.hypen-provisioned`) is refreshed when it differs from the WIT for
 the crate's ABI.
@@ -230,6 +247,50 @@ package components ship as stateless entries) and the server-based build
 bytes under the recorded version `INTEGRITY_MISMATCH`, an ungranted
 link-time import `UNGRANTED_IMPORT` (field + `hypen add … --grant` fix).
 
+**Hosted modules in `hypen dev`** (`dev-hosted.ts`). Three kinds of change,
+three mechanisms:
+
+- a file or grant of a module that is running → `reloadWasmModule` in place;
+- a `source` package's sources → rebuild (debounced, serialised through
+  `running`), then the same reload;
+- the SET changed (a package or hand-declared module added / removed —
+  `hypen add` / `hypen remove` in another terminal; `hypen.lock.json` is
+  watched with `hypen.json`) → `onSetChanged` → the dev server calls
+  `swapHostedServer`: resolve the new configuration off to the side
+  (`DevPrebuiltModules.create`, reusing built sources), then stop the
+  running `RemoteServer` and start a new one; a new server that fails to
+  start brings the previous one back. All or nothing — a server cannot add
+  or drop a hosted module while running, and the server registers hosted
+  definitions in the process-wide `app` registry, so the swap also
+  `unregister`s the old names (`forget`). Without the hook (library use)
+  the old "restart hypen dev" message is printed.
+
+Before anything is passed to the project's `@hypen-space/server`,
+`server-compat.ts` works out which features the session needs
+(`requiredServerFeatures`: hosting, packages, aliases, deferred HTTP) and
+checks them (`serverFeatures`: the server's `HOSTED_FEATURES` list when it
+exports one, else the exports each feature came with) → `SERVER_OUTDATED`
+("Update @hypen-space/server (project has X; this CLI needs ≥ Y for …)").
+
+**Server-entry projects** (`hosted-manifest.ts`, `runServerEntry` in
+`bin/hypen.ts`): the user's script owns the server, so the CLI resolves the
+hosted declarations itself, writes them to `.hypen/hosted.json` — `modules`
+are verbatim `wasmModule()` options, `components` what
+`RemoteServer.components()` takes — and passes the path in
+`HYPEN_HOSTED_MANIFEST`. The banner (and `hypen add`) print `HOSTED_SNIPPET`
+unless the entry already reads the variable (`entryConsumesHosted`). A
+`wasm` change in hypen.json re-resolves and restarts the script only when
+it resolves.
+
+**Names shown to people.** `PrebuiltModule.name` may be a namespaced name
+(`AcmeCheckout__Cart`). Messages use `packageNameLabel` / `hostedModuleLabel`
+(`packages.ts`): `"Cart" of @acme/checkout (internal; installed as
+AcmeCheckout__Cart)`; `BuildError.module` carries the package's own name;
+the dev console maps the engine's scopes back (`DevPrebuiltModules.humanize`).
+`templateRefs` uses the server's `listTemplateComponents` (the engine's
+parser) when it exists and otherwise `scanTemplateRefs`, a one-pass scan
+that strips strings and comments together.
+
 **A package is self-contained** (`planPackageNames` / `moduleAliases` in
 `module-package.ts`, applied in `resolveUse`). The names a package EXPORTS
 (default: its entry) are installed as written, or under the name `as` gives
@@ -263,9 +324,16 @@ The commands live in `src/modules/`: `add.ts` (`ModuleSpec` union: dir |
 manifest | tarball | npm | installed; `acquire` → `review`: summary,
 `decide` (flags or `Prompter`), dry-run `resolveHosted` on the config about
 to be written, then `saveAppProject`), `remove.ts`, `list.ts`, `pack.ts`,
-`store.ts` (hypen.json + lock, atomic writes), `json-edit.ts` (text edits
-that keep the file's formatting), `tar.ts` (safe `.tgz` extraction: fresh
-directory, no links, no escaping paths), `pm.ts` (package-manager detection;
+`store.ts` (hypen.json + lock, atomic writes; `saveAppProject` refuses with
+`CONFIG_CHANGED` when either file changed since it was read — a consent
+prompt can sit open for minutes), `json-edit.ts` (text edits that keep the
+file's formatting and line endings; a duplicated key is edited where
+`JSON.parse` reads it, the last), `tar.ts` (safe `.tgz` extraction: fresh
+directory, no links or special files, no escaping paths, `TARBALL_LIMITS`
+on compressed / unpacked size and entry count; the extraction directory's
+name comes from the manifest and goes through `extractionDirName` — one
+plain path segment, never `..`), `pm.ts` (package-manager detection incl.
+Yarn classic vs Berry; an argv, never a shell; option-like specs refused;
 every add passes the ignore-scripts flag), `prompter.ts` (`terminalPrompter`
 / `scriptedPrompter` — tests and transcripts drive the consent flow through
 it). Library code throws `BuildError`; `moduleCommand` in `bin/hypen.ts`
@@ -287,8 +355,18 @@ fake toolchain scripts — no real toolchain needed),
 `tests/module-packages.test.ts` (manifest, build/pack, add/remove/modules,
 drift, dev with installed and source packages — toolchain-free: its module
 projects declare their modules prebuilt; fixtures in
-`tests/helpers/module-package.ts`), `tests/example-wasm-module.test.ts`
-(fallback path by default, cargo build with `HYPEN_WASM_E2E=1`).
+`tests/helpers/module-package.ts`), `tests/modules-hardening.test.ts`
+(hostile archives and specs, hypen.json as text, concurrent edits, consent
+defaults), `tests/package-names.test.ts` (labels, template references),
+`tests/server-compat.test.ts`, `tests/hosted-manifest.test.ts` (server-entry
+projects, incl. `hypen dev` end to end), `tests/dev-live-packages.test.ts`
+(add / remove while dev runs, on both dev servers; `swapHostedServer`
+rollback), `tests/help.test.ts`, `tests/example-wasm-module.test.ts` and
+`tests/example-wasm-package.test.ts` (fallback path by default, cargo build
+with `HYPEN_WASM_E2E=1`; the latter also runs the README's
+`hypen add` → `hypen modules` → `hypen dev` walkthrough in a scratch copy
+under `examples/`). `tests/helpers/dev-client.ts` is the protocol client the
+dev tests share.
 
 ### Studio
 `hypen studio` spawns `studio-ui/` as a child process via `bun --hot`, passing config through environment variables (`HYPEN_PROJECT_DIR`, `HYPEN_COMPONENTS_DIR`, `HYPEN_ENTRY`, etc.).
@@ -330,7 +408,8 @@ extension is how `dev`/`test`/Studio detect the layout:
   "outDir": "dist"
 }
 ```
-For these, `hypen dev` runs the entry with `bun --hot` (passing `PORT`),
-`hypen build` bundles it to `<outDir>/main.js` with dependencies external,
-and `hypen test`/Studio open in connect-only mode pointing at the running
-server.
+For these, `hypen dev` runs the entry with `bun --hot` (passing `PORT`, and
+`HYPEN_HOSTED_MANIFEST` when hypen.json declares hosted modules — see
+"Server-entry projects" above), `hypen build` bundles it to
+`<outDir>/main.js` with dependencies external, and `hypen test`/Studio open
+in connect-only mode pointing at the running server.

@@ -52,7 +52,18 @@ export { formatPackages, listPackages } from "./modules/list.js";
 export { packProject } from "./modules/pack.js";
 export { scriptedPrompter, terminalPrompter } from "./modules/prompter.js";
 export type { Prompter } from "./modules/prompter.js";
-export { extractTarball, tarballOf } from "./modules/tar.js";
+export { TARBALL_LIMITS, extractTarball, tarballOf } from "./modules/tar.js";
+export {
+  HOSTED_MANIFEST_ENV,
+  HOSTED_MANIFEST_FILE,
+  HOSTED_SNIPPET,
+  hostedManifestOf,
+  resolveHostedManifest,
+  writeHostedManifest,
+} from "./hosted-manifest.js";
+export type { HostedManifest, HostedManifestModule, ResolvedHostedManifest } from "./hosted-manifest.js";
+export { assertServerSupports, requiredServerFeatures, serverFeatures } from "./server-compat.js";
+export type { FeatureNeed, HostedFeature, ServerFeatures } from "./server-compat.js";
 export { setJsonPath, removeJsonPath } from "./modules/json-edit.js";
 export { detectPackageManager, addCommand } from "./modules/pm.js";
 export {

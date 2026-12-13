@@ -347,7 +347,8 @@ const COMMAND_HELP: Record<string, string> = {
     TypeScript (needs @bytecodealliance/jco); hypen.json "wasm.language"
     ("ts" | "go" | "rust") overrides detection. --minify / --sourcemap do
     not apply. Go is experimental (not exercised in CI): a Go module gets
-    its state, actions and lifecycle only, and "http" cannot be granted to it.
+    its state, actions and lifecycle; it cannot read or dispatch to other
+    modules yet, and "http" cannot be granted to it.
     Also written: hypen-modules.json, the package manifest ${dim("hypen pack")} and
     ${dim("hypen add")} work with.
     Modules are deny-by-default: grant capabilities per module in hypen.json,

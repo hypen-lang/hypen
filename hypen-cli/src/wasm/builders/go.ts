@@ -166,8 +166,9 @@ export const goBuilder: ModuleBuilder<GoSource, GoPrepared> = {
 
   notice:
     "Go modules are experimental — this path is not exercised in CI with a real TinyGo. " +
-    "A module built from core.NewApp() gets its state, actions and lifecycle; cross-module reads / dispatches " +
-    "and storage are not bridged to it, and deferred HTTP is not available to Go modules yet.",
+    "A Go module gets its state, actions and lifecycle. Reading or dispatching to other modules is not available " +
+    "(the Go build world has no hypen:engine/state), a module built from core.NewApp() has no storage API, " +
+    "and deferred HTTP is not available to Go modules yet.",
 
   checkCapabilities(module, capabilities) {
     const field = `wasm.modules.${module.name}`;
@@ -183,18 +184,23 @@ export const goBuilder: ModuleBuilder<GoSource, GoPrepared> = {
         }
       );
     }
-    if (module.source.mode !== "app") return [];
-    const unbridged = [
-      ...(capabilities.reads.length > 0 ? ["reads"] : []),
-      ...(capabilities.dispatches.length > 0 ? ["dispatches"] : []),
-      ...(capabilities.storage.length > 0 ? ["storage"] : []),
-    ];
-    return unbridged.length === 0
-      ? []
-      : [
-          `${module.name}: ${field} grants ${unbridged.join(", ")}, but a Go module built from core.NewApp() cannot use ${unbridged.length === 1 ? "it" : "them"} yet ` +
-            "(its GlobalContext reports no sibling modules and it has no storage API); the grant is recorded in app.json and has no effect",
-        ];
+    const warnings: string[] = [];
+    // The world Go modules are built against (`tinygo-module`) does not
+    // import hypen:engine/state, in either mode.
+    const crossModule = [...(capabilities.reads.length > 0 ? ["reads"] : []), ...(capabilities.dispatches.length > 0 ? ["dispatches"] : [])];
+    if (crossModule.length > 0) {
+      warnings.push(
+        `${module.name}: ${field} grants ${crossModule.join(" and ")}, but a Go module cannot read or dispatch to other modules yet ` +
+          "(the Go build world has no hypen:engine/state); the grant is recorded in app.json and has no effect"
+      );
+    }
+    if (module.source.mode === "app" && capabilities.storage.length > 0) {
+      warnings.push(
+        `${module.name}: ${field} grants storage, but a Go module built from core.NewApp() has no storage API yet; ` +
+          "the grant is recorded in app.json and has no effect"
+      );
+    }
+    return warnings;
   },
 
   async prepare(ctx, modules) {

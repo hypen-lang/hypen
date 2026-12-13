@@ -17,6 +17,11 @@
       "bun": "./src/dev.ts",
       "import": "./dist/src/dev.js",
       "default": "./dist/src/dev.js"
+    },
+    "./build-wasm": {
+      "bun": "./src/build-wasm.ts",
+      "import": "./dist/src/build-wasm.js",
+      "default": "./dist/src/build-wasm.js"
     }
   },
   "files": [

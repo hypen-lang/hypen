@@ -482,9 +482,11 @@ describe("wasm build errors: Go toolchain", () => {
     const lines: string[] = [];
     const wasm = { modules: { Counter: { reads: ["Other"], storage: ["app"] } } };
     await withPath(fakeGoToolchain(), () => build(proj, { wasm, log: (line) => lines.push(line) }));
-    const warning = lines.find((l) => l.includes("warning:") && l.includes("Counter"));
-    expect(warning).toContain("grants reads, storage");
-    expect(warning).toContain("has no effect");
+    const warnings = lines.filter((l) => l.includes("warning:") && l.includes("has no effect"));
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("grants reads, but a Go module cannot read or dispatch to other modules yet");
+    expect(warnings[1]).toContain("grants storage, but a Go module built from core.NewApp() has no storage API yet");
+    for (const warning of warnings) expect(warning).toContain("has no effect");
   });
 
   test("lookups report found / missing / outdated as values", async () => {
