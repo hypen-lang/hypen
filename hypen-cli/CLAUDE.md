@@ -260,10 +260,17 @@ three mechanisms:
   (`DevPrebuiltModules.create`, reusing built sources), then stop the
   running `RemoteServer` and start a new one; a new server that fails to
   start brings the previous one back. All or nothing — a server cannot add
-  or drop a hosted module while running, and the server registers hosted
-  definitions in the process-wide `app` registry, so the swap also
-  `unregister`s the old names (`forget`). Without the hook (library use)
-  the old "restart hypen dev" message is printed.
+  or drop a hosted module while running. A server with the
+  `"stop-cleanup"` feature closes its accepted sockets and unregisters its
+  hosted definitions from the process-wide `app` registry in `stop()`;
+  for an older one the swap `reload()`s first and `unregister`s the old
+  names itself (`forget`). `dev-node.ts` owns the sessions it makes with
+  `createSession()` and closes / awaits them before any `stop()`. Without
+  the hook (library use) the old "restart hypen dev" message is printed.
+- Every dev tool the CLI starts (`hypen dev`, `hypen test`, `hypen run
+  --studio`, Studio's engine) calls `allowDevClientStateUpdates`
+  (`server-compat.ts`) so Studio's state editor / time travel can send
+  `updateState`; nothing `hypen init` / `hypen build` produces does.
 
 Before anything is passed to the project's `@hypen-space/server`,
 `server-compat.ts` works out which features the session needs
