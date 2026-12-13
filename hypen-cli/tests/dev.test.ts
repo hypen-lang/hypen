@@ -267,4 +267,40 @@ export default app
     await new Promise((r) => setTimeout(r, 50));
     result.stop();
   });
+
+  // A RemoteServer refuses a client's `updateState` unless it opts in
+  // (hypen-web tests/remote-client-state-update.test.ts covers the refusal);
+  // `hypen dev` is a local dev tool, so Studio's state editor / time travel
+  // must work against it.
+  test("applies a client updateState (Studio's state editor / time travel)", async () => {
+    const components = writeCounterApp();
+    const port = 19896;
+    const result = await bunDev({ components, entry: "App", port, hot: false });
+    const messages: any[] = [];
+    const ws = new WebSocket(`ws://localhost:${port}`);
+    try {
+      await new Promise<void>((res, rej) => {
+        const timer = setTimeout(() => rej(new Error("connect timeout")), 5000);
+        ws.onopen = () => ws.send(JSON.stringify({ type: "hello" }));
+        ws.onmessage = (e) => {
+          const m = JSON.parse(e.data as string);
+          messages.push(m);
+          if (m.type === "initialTree") {
+            clearTimeout(timer);
+            res();
+          }
+        };
+        ws.onerror = rej;
+      });
+      ws.send(JSON.stringify({ type: "updateState", module: "App", state: { count: 41 } }));
+      const deadline = Date.now() + 5000;
+      const applied = () => messages.some((m) => m.type === "patch" && JSON.stringify(m.patches).includes("41"));
+      while (!applied() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+      expect(applied()).toBe(true);
+    } finally {
+      ws.close();
+      await new Promise((r) => setTimeout(r, 50));
+      result.stop();
+    }
+  });
 });

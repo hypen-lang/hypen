@@ -23,7 +23,7 @@ import { createDevA11yChecker, type DevA11yOptions } from "./dev.js";
 import { importFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
-import { projectServerVersion } from "./server-compat.js";
+import { allowDevClientStateUpdates, projectServerVersion } from "./server-compat.js";
 import { DevPrebuiltModules, swapHostedServer, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 
 export { DevServerError };
@@ -309,13 +309,18 @@ export async function dev(options: DevOptions): Promise<{
   configureLogger({ level: debug ? "debug" : "error" });
 
   const newRemoteServer = () =>
-    new RemoteServer()
-      .module(entry, entryComponent.module)
-      .source(resolvedComponentsDir)
-      // Mirror actions across all connected clients (tabs + native runners
-      // preview the same scene, like `hypen test`). See the doc comment
-      // above for the per-tab-isolation alternative.
-      .syncActions();
+    // A local development server: the developer is the client, so Studio's
+    // state editor / time travel may write module state (`updateState`,
+    // refused by default — see `allowDevClientStateUpdates`).
+    allowDevClientStateUpdates(
+      new RemoteServer()
+        .module(entry, entryComponent.module)
+        .source(resolvedComponentsDir)
+        // Mirror actions across all connected clients (tabs + native runners
+        // preview the same scene, like `hypen test`). See the doc comment
+        // above for the per-tab-isolation alternative.
+        .syncActions()
+    );
   const hostedOf = (server: ReturnType<typeof newRemoteServer>) => server as unknown as HostedRemoteServer;
   const projectRoot = resolve(options.root ?? ".");
 

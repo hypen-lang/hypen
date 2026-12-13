@@ -18,12 +18,22 @@ import {
 
 const CLI_NODE_MODULES = join(import.meta.dir, "..", "node_modules");
 
+/** The workspace's own packages (`hypen-web/packages/<name>` is `@hypen-space/<name>`). */
+const WORKSPACE_PACKAGES = join(import.meta.dir, "..", "..", "hypen-web", "packages");
+
 /** Scaffold-shaped project: App (Router) -> Home (nested module with `tap`). */
-function writeProject(root: string): void {
+function writeProject(root: string, packages: "cli-install" | "workspace" = "cli-install"): void {
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "node-dev-fixture", type: "module" }));
-  // Resolve @hypen-space/* through the CLI's own install, so the project,
-  // the dev server and the component modules share one copy.
-  symlinkSync(CLI_NODE_MODULES, join(root, "node_modules"), "dir");
+  if (packages === "workspace") {
+    // @hypen-space/* straight from this checkout's sources — for behaviour
+    // newer than the copy the CLI has installed.
+    mkdirSync(join(root, "node_modules"));
+    symlinkSync(WORKSPACE_PACKAGES, join(root, "node_modules", "@hypen-space"), "dir");
+  } else {
+    // Resolve @hypen-space/* through the CLI's own install, so the project,
+    // the dev server and the component modules share one copy.
+    symlinkSync(CLI_NODE_MODULES, join(root, "node_modules"), "dir");
+  }
   const comp = (name: string, ts: string, hypen: string) => {
     mkdirSync(join(root, "src/components", name), { recursive: true });
     writeFileSync(join(root, "src/components", name, "component.ts"), ts);
@@ -178,6 +188,55 @@ describe("dev-node server (in-process)", () => {
       expect(taken.code).toBe("PORT_IN_USE");
     } finally {
       blocker.stop(true);
+    }
+  }, 30_000);
+});
+
+describe("dev-node server: client state writes", () => {
+  let root: string;
+  let cwd: string;
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "hypen-dev-node-state-"));
+    writeProject(root, "workspace");
+    cwd = process.cwd();
+    process.chdir(root);
+  });
+  afterAll(() => {
+    process.chdir(cwd);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  // A RemoteServer refuses a client's `updateState` unless it opts in
+  // (hypen-web tests/remote-client-state-update.test.ts); `hypen dev` is a
+  // local dev tool, so Studio's state editor / time travel works against it.
+  test("applies a client updateState (a local dev tool opts in)", async () => {
+    const port = 19915;
+    const server = await dev({ components: "./src/components", entry: "App", port, hot: false });
+    const messages: any[] = [];
+    const ws = new WebSocket(`ws://localhost:${port}`);
+    try {
+      await new Promise<void>((res, rej) => {
+        const timer = setTimeout(() => rej(new Error("connect timeout")), 10_000);
+        ws.onopen = () => ws.send(JSON.stringify({ type: "hello" }));
+        ws.onerror = rej;
+        ws.onmessage = (e) => {
+          const m = JSON.parse(String(e.data));
+          messages.push(m);
+          if (m.type === "initialTree") {
+            clearTimeout(timer);
+            res();
+          }
+        };
+      });
+      // Home is a nested module: the per-module form Studio's time travel sends.
+      ws.send(JSON.stringify({ type: "updateState", module: "App", state: {}, modules: { home: { taps: 41 } } }));
+      const deadline = Date.now() + 5000;
+      const applied = () => messages.some((m) => m.type === "patch" && JSON.stringify(m.patches).includes("Taps: 41"));
+      while (!applied() && Date.now() < deadline) await Bun.sleep(25);
+      expect(applied()).toBe(true);
+    } finally {
+      ws.close();
+      server.stop();
     }
   }, 30_000);
 });

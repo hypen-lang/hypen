@@ -28,7 +28,7 @@ import { pink, yellow, dim, boldPink } from "./colors.js";
 import { createDevA11yChecker, type DevA11yOptions } from "./dev.js";
 import { findPackageRoot, importFromProject, resolveFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
-import { projectServerVersion } from "./server-compat.js";
+import { allowDevClientStateUpdates, projectServerVersion } from "./server-compat.js";
 import { DevPrebuiltModules, swapHostedServer, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
 import { acceptUpgrade, type NodeWebSocket } from "./node-ws.js";
@@ -353,11 +353,15 @@ export async function dev(options: DevOptions): Promise<{
   configureLogger({ level: debug ? "debug" : "error" });
 
   const newRemoteServer = () =>
-    new RemoteServer()
-      .module(entry, entryComponent.module)
-      .source(resolvedComponentsDir)
-      // Mirror actions across all connected clients, like the Bun server.
-      .syncActions();
+    // A local development server: the developer is the client, so Studio's
+    // state editor / time travel may write module state (see dev-bun.ts).
+    allowDevClientStateUpdates(
+      new RemoteServer()
+        .module(entry, entryComponent.module)
+        .source(resolvedComponentsDir)
+        // Mirror actions across all connected clients, like the Bun server.
+        .syncActions()
+    );
   const sockets = new Set<NodeWebSocket>();
 
   // Prebuilt (hosted) modules declared in hypen.json (see dev-bun.ts): a

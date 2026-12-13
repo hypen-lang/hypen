@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { RemoteServer } from "@hypen-space/server/remote";
 import { StudioEngineHost } from "./engine-host";
 
 describe("StudioEngineHost.status", () => {
@@ -116,4 +117,37 @@ describe("StudioEngineHost unresolved components", () => {
     expect(warns[0]).toContain('Component "Home" is referenced but not defined');
     expect(reports).toEqual([["Home"], ["Home"]]);
   });
+});
+
+// Studio's time travel sends `updateState`, which a RemoteServer refuses
+// unless it opts in; the studio engine is a local dev tool and does. Like the
+// suites above this runs on whatever @hypen-space/server is installed; one
+// from before the switch is skipped here (a checkout whose installed copy is
+// older than its @hypen-space/core refuses the message and cannot opt in).
+const serverHasSwitch =
+  typeof (RemoteServer.prototype as { allowClientStateUpdates?: unknown }).allowClientStateUpdates === "function";
+
+describe("StudioEngineHost time travel", () => {
+  test.skipIf(!serverHasSwitch)("a client updateState is applied", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hypen-engine-host-state-"));
+    try {
+      mkdirSync(join(dir, "src/components/App"), { recursive: true });
+      writeFileSync(join(dir, "src/components/App/component.hypen"), 'module App { Text("Title: @{state.title}") }');
+      const host = new StudioEngineHost({ projectDir: dir, componentsDir: "src/components", entryName: "App" });
+      await host.start();
+      const sent: any[] = [];
+      const ws: any = { send: (m: string) => sent.push(JSON.parse(m)), close: () => {} };
+      host.attachSession(ws);
+      host.onMessage(ws, JSON.stringify({ type: "hello" }));
+      await new Promise((r) => setTimeout(r, 300));
+      host.onMessage(ws, JSON.stringify({ type: "updateState", module: "App", state: { title: "Restored" } }));
+      const deadline = Date.now() + 5000;
+      const applied = () => sent.some((m) => m.type === "patch" && JSON.stringify(m.patches).includes("Title: Restored"));
+      while (!applied() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+      expect(applied()).toBe(true);
+      host.onClose(ws);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20000);
 });

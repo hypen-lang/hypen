@@ -197,3 +197,28 @@ export function assertServerSupports(options: ServerCompatOptions): void {
         : ""),
   });
 }
+
+/**
+ * The feature ids the given `@hypen-space/server` lists in `HOSTED_FEATURES`
+ * (empty for a server from before the marker). For an optional behaviour the
+ * CLI uses when it is there and goes without otherwise — unlike
+ * {@link assertServerSupports}, which refuses a server that lacks a feature.
+ */
+export function serverFeatureIds(serverPackage: object): ReadonlySet<string> {
+  const marker = (serverPackage as Record<string, unknown>).HOSTED_FEATURES;
+  return Array.isArray(marker) ? new Set(marker.filter((id): id is string => typeof id === "string")) : new Set();
+}
+
+/**
+ * Let a DEVELOPMENT server's clients write module state (`updateState`:
+ * Studio's state editor and time travel). Safe only on the local dev tools
+ * the CLI starts — `hypen dev`, `hypen test`, `hypen run --studio`, Studio's
+ * engine — where the developer is the client; never on a server `hypen
+ * build` or `hypen init` produces. A server from before the switch applies
+ * every `updateState` anyway, so there is nothing to turn on.
+ */
+export function allowDevClientStateUpdates<S>(server: S): S {
+  const s = server as { allowClientStateUpdates?: (allow?: boolean) => unknown };
+  if (typeof s.allowClientStateUpdates === "function") s.allowClientStateUpdates();
+  return server;
+}

@@ -32,6 +32,7 @@ import { generateKotlinProject } from "../src/init/kotlin.js";
 import { initTargetProblem } from "../src/init/target.js";
 import { nonTsProjectKind, nonTsRunHint, parsePortArg } from "../src/project-kind.js";
 import { findLocalCli, findPackageRoot, importFromProject } from "../src/dev-resolve.js";
+import { allowDevClientStateUpdates } from "../src/server-compat.js";
 import { isHypenDebugEnv } from "../src/dev-debug.js";
 import { createHypenSourceValidator, formatReloadError } from "../src/dev-diagnostics.js";
 
@@ -1682,6 +1683,10 @@ async function testMode(options: { port?: number; open?: boolean; studioPort?: n
           .module(entry, entryComponent.module)
           .source(componentsDir)
           .syncActions();
+        // Test Mode's state editor / time travel write module state
+        // (`updateState`, refused by default). A local dev tool: the
+        // developer is the client.
+        allowDevClientStateUpdates(remoteServer);
 
         let actualPort = requestedPort;
         const maxRetries = 10;
@@ -1886,9 +1891,12 @@ async function handleRun(
       console.log(`  ${dim("Device disconnected:")} ${client.id}`);
     });
 
-  // Sync actions across all clients when running with Studio
+  // Sync actions across all clients when running with Studio, and let
+  // Studio's state editor / time travel write module state (`updateState`,
+  // refused by default): a local dev runner, the developer is the client.
   if (options.studio) {
     remoteServer.syncActions();
+    allowDevClientStateUpdates(remoteServer);
   }
 
   let actualPort = port;

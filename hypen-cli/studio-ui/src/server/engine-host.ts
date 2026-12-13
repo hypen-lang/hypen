@@ -204,6 +204,13 @@ export class StudioEngineHost {
           .then(() => this.reportUnresolved(session))
           .catch(() => { /* session closed before it rendered */ });
       });
+    // Studio's time travel sends `updateState`, which a RemoteServer refuses
+    // by default (it lets a client write any module state). This engine is a
+    // local development tool whose only clients are the developer's own
+    // Studio and runners, so it opts in — when the server has the switch (an
+    // older one applies the message unconditionally).
+    const server = this.remoteServer as { allowClientStateUpdates?: (allow?: boolean) => unknown };
+    if (typeof server.allowClientStateUpdates === "function") server.allowClientStateUpdates();
 
     await this.remoteServer.prepare();
     this.ready = true;
