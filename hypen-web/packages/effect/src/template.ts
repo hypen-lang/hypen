@@ -39,12 +39,16 @@ export type Refs<T> = Ref<T> &
       ? { readonly [K in keyof T & string]-?: Refs<T[K]> }
       : unknown);
 
-interface RefData {
+/** @internal */
+export interface RefData {
   readonly root: string;
   readonly path: ReadonlyArray<string>;
+  /** For a list item's reference: the state path of the list it is a row of. */
+  readonly list?: ReadonlyArray<string> | undefined;
 }
 
-function refData(u: unknown): RefData | undefined {
+/** @internal */
+export function refData(u: unknown): RefData | undefined {
   return u !== null && (typeof u === "object" || typeof u === "function")
     ? ((u as Record<symbol, unknown>)[RefId] as RefData | undefined)
     : undefined;
@@ -59,14 +63,18 @@ function dotted(data: RefData): string {
 }
 
 /** @internal */
-export function makeRefs<T>(root: string, path: ReadonlyArray<string> = []): Refs<T> {
-  const data: RefData = { root, path };
+export function makeRefs<T>(
+  root: string,
+  path: ReadonlyArray<string> = [],
+  list?: ReadonlyArray<string>
+): Refs<T> {
+  const data: RefData = { root, path, list };
   return new Proxy(Object.create(null) as object, {
     get(_, prop) {
       if (prop === RefId) return data;
       if (prop === "toString" || prop === Symbol.toPrimitive) return () => `@${dotted(data)}`;
       if (typeof prop === "symbol") return undefined;
-      return makeRefs(root, [...path, prop]);
+      return makeRefs(root, [...path, prop], list);
     },
     has: (_, prop) => prop === RefId,
   }) as Refs<T>;

@@ -723,6 +723,128 @@ describe("@hypen-space/effect", () => {
       expect(app.state()).toEqual({ synced: 1, __running: { jobs_Sync: false } });
     });
 
+    describe("per group", () => {
+      const M = UiSchema.TaggedEnum({
+        RequestedDelete: { id: Schema.String },
+        Deleted: { id: Schema.String },
+        Selected: { id: Schema.String },
+      });
+      class Delete extends Command.Service<Delete>()("tasks/Delete", {
+        args: { id: Schema.String },
+        success: M,
+        group: ["id"],
+      }) {
+        static readonly layer = this.toLayer(
+          Effect.succeed(({ id }) => Effect.sleep("40 millis").pipe(Effect.as(M.Deleted({ id }))))
+        );
+      }
+      const Tasks = Component.define({
+        name: "Tasks",
+        model: Schema.Struct({
+          selected: Schema.String,
+          tasks: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+        }),
+        message: M,
+      })
+        .logic({
+          init: () => ({
+            selected: "a",
+            tasks: [
+              { id: "a", title: "A" },
+              { id: "b", title: "B" },
+              { id: "c", title: "C" },
+            ],
+          }),
+          update: {
+            RequestedDelete: ($, { id }) => $.run(Delete.make({ id })),
+            Deleted: ($, { id }) => $.evolve({ tasks: (tasks) => tasks.filter((t) => t.id !== id) }),
+            Selected: ($, { id }) => $.evolve({ selected: id }),
+          },
+        })
+        .pipe(Component.provide(Delete.layer));
+
+      const module = Hypen.component(Tasks).make({
+        view: ({ h, state, actions, forEach, isRunning }) => h`
+          Column {
+            Text("any: ${isRunning(Delete)} b: ${isRunning(Delete, { id: "b" })} selected: ${isRunning(Delete, { id: state.selected })}")
+            ${forEach(state.tasks, "id", (task) => h`
+              Row {
+                Text("${task.title}")
+                Button { Text("Delete") }
+                  .disabled(${isRunning(Delete, { id: task.id })})
+                  .onClick(${actions.RequestedDelete({ id: task.id })})
+                Text("${isRunning(Delete, { id: task.id })}")
+              }`)}
+            Button {}.onClick(${actions.Selected({ id: "b" })})
+          }`,
+      });
+      const rows = (app: { state: () => Record<string, unknown> }) =>
+        (app.state().tasks as Array<{ id: string; __running: Record<string, boolean> }>).map(
+          (t) => `${t.id}:${Object.values(t.__running).join()}`
+        );
+
+      test("each question gets one flag, at the right place in the template", () => {
+        expect(module.template).toContain(
+          'Text("any: @{state.__running.tasks_Delete} b: @{state.__running.tasks_Delete_1} selected: @{state.__running.tasks_Delete_2}")'
+        );
+        // The same question asked twice in a row is one flag on the row.
+        expect(module.template).toContain(".disabled(@item.__running.tasks_Delete_3)");
+        expect(module.template).toContain('Text("@{item.__running.tasks_Delete_3}")');
+      });
+
+      test("a row's flag follows its own group only", async () => {
+        const app = await mount(module);
+        expect(rows(app)).toEqual(["a:false", "b:false", "c:false"]);
+        expect(app.state().__running).toEqual({ tasks_Delete: false, tasks_Delete_1: false, tasks_Delete_2: false });
+
+        await app.dispatch("RequestedDelete", { id: "b" });
+        const during: Array<string> = [];
+        const flags: Array<string> = [];
+        for (let i = 0; i < 40 && (app.state().tasks as Array<unknown>).length === 3; i++) {
+          during.push(rows(app).join(" "));
+          flags.push(JSON.stringify(app.state().__running));
+          await tick(5);
+        }
+        expect(during).toContain("a:false b:true c:false");
+        // any run: yes. group "b": yes. the selected task ("a"): no.
+        expect(flags).toContain('{"tasks_Delete":true,"tasks_Delete_1":true,"tasks_Delete_2":false}');
+        await tick(30);
+        expect(rows(app)).toEqual(["a:false", "c:false"]);
+        expect(app.state().__running).toEqual({ tasks_Delete: false, tasks_Delete_1: false, tasks_Delete_2: false });
+      });
+
+      test("a group read from the Model follows the Model", async () => {
+        const app = await mount(module);
+        await app.dispatch("Selected", { id: "b" });
+        await app.dispatch("RequestedDelete", { id: "b" });
+        const flags: Array<boolean> = [];
+        for (let i = 0; i < 40 && (app.state().tasks as Array<unknown>).length === 3; i++) {
+          flags.push((app.state().__running as Record<string, boolean>).tasks_Delete_2!);
+          await tick(5);
+        }
+        expect(flags).toContain(true);
+      });
+
+      test("row flags do not get in the way of a restore", async () => {
+        const app = await mount(module);
+        const snapshot = app.state();
+        expect((snapshot.tasks as Array<object>)[0]).toHaveProperty("__running");
+        app.instance.updateState({ ...snapshot, selected: "c" });
+        await tick();
+        expect(app.errors).toEqual([]);
+        expect(app.state().selected).toBe("c");
+        expect(rows(app)).toEqual(["a:false", "b:false", "c:false"]);
+      });
+
+      test("a field that is not in the Command's group is refused", () => {
+        expect(() =>
+          Hypen.component(Tasks).make({
+            view: ({ h, isRunning }) => h`Text("${(isRunning as any)(Delete, { idd: "b" })}")`,
+          })
+        ).toThrow(/"idd" is not one of the Command's group fields. Did you mean "id"\?/);
+      });
+    });
+
     test("a string template lists the Commands it reads, and a typo is caught", () => {
       const module = Hypen.component(Jobs).make({
         running: [Sync],

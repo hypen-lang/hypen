@@ -28,7 +28,7 @@ import {
   type StateStore,
 } from "@hypen-space/core";
 import { Cause, Context, Effect, Exit, Layer, Schema, Scope } from "effect";
-import { type Command, type Component, Renderer } from "effect/ui";
+import { Command, type Component, Renderer } from "effect/ui";
 import { HypenEffectError, hint } from "./errors.js";
 import {
   type Actions,
@@ -41,6 +41,7 @@ import {
   isTemplate,
   makeActions,
   makeRefs,
+  refData,
   makeTag,
 } from "./template.js";
 
@@ -86,8 +87,17 @@ export interface ViewArgs<Model, Msg> {
   /**
    * Whether a run of the Command is in flight, as `h.isRunning` is in an
    * Effect UI view: `Button { … }.disabled(${isRunning(SaveNote)})`.
+   *
+   * For a Command with a `group`, pass the group's fields to ask about one
+   * group, as values or references. With a list item's field, each row
+   * gets its own flag: `isRunning(DeleteTask, { id: task.id })`.
    */
-  readonly isRunning: (command: AnyCommand) => Ref<boolean>;
+  readonly isRunning: <Args, G extends string>(
+    command: Command.Definition<Args, any, boolean, any, G>,
+    ...group: [G] extends [never]
+      ? []
+      : [group?: { readonly [K in G & keyof Args]: Args[K] | Ref<Args[K]> }]
+  ) => Ref<boolean>;
   /**
    * A keyed list: `forEach(state.tasks, "id", (task) => h`Text("${task.title}")`)`.
    * `key` is a field of the item that identifies it.
@@ -389,17 +399,72 @@ function define(
     ...Object.keys(options.sort ?? {}),
     ...Object.keys(options.pin ?? {}),
   ];
-  // Commands whose running state is projected: state key -> Command name.
-  const tracked = new Map<string, string>();
-  const track = (command: AnyCommand): string => {
+  // What `state.__running.<key>` stands for: a Command, or one group of it
+  // whose fields are values or read from the Model.
+  const tracked = new Map<string, Flag>();
+  // Per-row flags, `item.__running.<key>`, by the state path of the list.
+  const rowFlags = new Map<string, { readonly path: ReadonlyArray<string>; readonly flags: Map<string, Flag> }>();
+  const signatures = new Map<string, string>();
+  const nameOf = (command: AnyCommand): string => {
     const named = command as unknown as { key?: unknown; name?: unknown };
     const commandName = typeof named.key === "string" ? named.key : named.name;
     if (typeof commandName !== "string" || commandName === "") {
       return fail("isRunning/running was given something that is not a Command.");
     }
-    const key = commandName.replace(/[^\w$]/g, "_");
-    tracked.set(key, commandName);
-    return key;
+    return commandName;
+  };
+  const slug = (commandName: string) => commandName.replace(/[^\w$]/g, "_");
+  const track = (command: AnyCommand): string => {
+    const commandName = nameOf(command);
+    tracked.set(slug(commandName), { name: commandName });
+    return slug(commandName);
+  };
+  /** A flag for one group. Returns the reference the template reads. */
+  const trackGroup = (command: AnyCommand, group: Record<string, unknown>): Ref<boolean> => {
+    const commandName = nameOf(command);
+    const declared = (command as unknown as { group?: ReadonlyArray<string> }).group ?? [];
+    for (const field of Object.keys(group)) {
+      if (!declared.includes(field)) {
+        fail(
+          `isRunning(${commandName}, { ${field} }) — "${field}" is not one of the Command's group fields.${hint(field, declared)}`
+        );
+      }
+    }
+    const fields: Record<string, GroupField> = {};
+    let list: ReadonlyArray<string> | undefined;
+    for (const [field, value] of Object.entries(group)) {
+      const ref = refData(value);
+      if (!ref) fields[field] = { value };
+      else if (ref.root === "state") fields[field] = { state: ref.path };
+      else {
+        if (!ref.list) {
+          fail(
+            `isRunning(${commandName}, { ${field} }) reads a row of a list that is itself inside a list row. Per-row flags need the list to be a field of the Model: forEach(state.list, …).`
+          );
+        }
+        if (list && list.join(".") !== ref.list!.join(".")) {
+          fail(`isRunning(${commandName}, …) reads rows of two different lists.`);
+        }
+        list = ref.list!;
+        fields[field] = { item: ref.path };
+      }
+    }
+    // One flag per distinct question, however often the view asks it.
+    const signature = JSON.stringify([commandName, list, fields]);
+    let key = signatures.get(signature);
+    if (key === undefined) {
+      key = `${slug(commandName)}_${signatures.size + 1}`;
+      signatures.set(signature, key);
+    }
+    const flag: Flag = { name: commandName, command, fields };
+    if (!list) {
+      tracked.set(key, flag);
+      return makeRefs<boolean>("state", [RUNNING, key]);
+    }
+    const at = list.join(".");
+    if (!rowFlags.has(at)) rowFlags.set(at, { path: list, flags: new Map() });
+    rowFlags.get(at)!.flags.set(key, flag);
+    return makeRefs<boolean>("item", [RUNNING, key], list);
   };
   for (const command of options.running ?? []) track(command);
   let template: string | undefined;
@@ -409,10 +474,13 @@ function define(
       h,
       state: makeRefs("state"),
       actions: makeActions(tags, encodeArg),
-      isRunning: (command) => makeRefs<boolean>("state", [RUNNING, track(command)]),
+      isRunning: ((command: AnyCommand, group?: Record<string, unknown>) =>
+        group === undefined
+          ? makeRefs<boolean>("state", [RUNNING, track(command)])
+          : trackGroup(command, group)) as ViewArgs<any, any>["isRunning"],
       forEach: (items, key, row) =>
         h`ForEach(items: ${items}${key !== null && h`, key: ${key}`}) {
-${row(makeRefs("item"))}
+${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.path : undefined))}
 }`,
     });
     template = (isTemplate(built) ? built.source : String(built)).trim();
@@ -469,6 +537,9 @@ ${row(makeRefs("item"))}
     /** Which tracked Commands are running, as the last view saw them. */
     private running: Record<string, boolean> = {};
     private lastRunning: Record<string, boolean> | undefined;
+    /** Per-row flags by list path: one record per row, in order. */
+    private rows: Record<string, ReadonlyArray<Record<string, boolean>>> = {};
+    private lastRows: Record<string, string> = {};
     private props: unknown;
     /** Which mount is current: a restore replaces it, and the old one must stay quiet. */
     private generation = 0;
@@ -497,20 +568,34 @@ ${row(makeRefs("item"))}
       this.crashed = undefined;
       this.running = Object.fromEntries([...tracked.keys()].map((key) => [key, false]));
       this.lastRunning = undefined;
+      this.rows = {};
+      this.lastRows = {};
 
       const current = () => generation === this.generation;
       const mounted = hosted(logic, {
         ...(restored === undefined ? {} : { model: restored }),
         // The runtime tells a view which Commands are running, and renders
         // again when that changes. Logic's view is empty; this reads it.
-        ...(tracked.size === 0
+        ...(tracked.size === 0 && rowFlags.size === 0
           ? {}
           : {
-              running: (isRunning: (name: string, groupKey: string | undefined) => boolean) => {
+              running: (isRunning: IsRunning, model: unknown) => {
                 if (!current()) return;
                 const next: Record<string, boolean> = {};
-                for (const [key, commandName] of tracked) next[key] = isRunning(commandName, undefined);
+                for (const [key, flag] of tracked) next[key] = ask(isRunning, flag, model, undefined);
                 this.running = next;
+                const rows: Record<string, ReadonlyArray<Record<string, boolean>>> = {};
+                for (const [at, { path, flags }] of rowFlags) {
+                  const list = read(model, path);
+                  rows[at] = Array.isArray(list)
+                    ? list.map((item) => {
+                        const row: Record<string, boolean> = {};
+                        for (const [key, flag] of flags) row[key] = ask(isRunning, flag, model, item);
+                        return row;
+                      })
+                    : [];
+                }
+                this.rows = rows;
               },
             }),
       });
@@ -673,7 +758,16 @@ ${row(makeRefs("item"))}
         }
       }
       const model = this.root.model();
-      if (model === undefined || model === this.last) return;
+      if (model === undefined) return;
+      // A list whose rows carry flags is written again when a flag changes,
+      // even though the Model's list did not.
+      const stale = new Set<string>();
+      const rowsNow: Record<string, string> = {};
+      for (const [at, { path }] of rowFlags) {
+        rowsNow[at] = JSON.stringify(this.rows[at] ?? []);
+        if (rowsNow[at] !== this.lastRows[at]) stale.add(path[0]!);
+      }
+      if (model === this.last && stale.size === 0) return;
       let encoded: Record<string, unknown>;
       try {
         encoded = encodeModel(model) as Record<string, unknown>;
@@ -689,17 +783,21 @@ ${row(makeRefs("item"))}
         );
         return;
       }
+      for (const [at, { path }] of rowFlags) {
+        encoded = withRows(encoded, path, this.rows[at] ?? []) as Record<string, unknown>;
+      }
       const last = this.last;
       const state = this.state;
       // Plain writes, never `batchStateUpdates`: a batch flushes on the spot,
       // and during an action that is inside the engine's own dispatch. The
       // proxy coalesces these into one flush on the next microtask.
       for (const key of Object.keys(encoded)) {
-        if (!last || !Object.is(model[key], last[key])) state[key] = encoded[key];
+        if (!last || stale.has(key) || !Object.is(model[key], last[key])) state[key] = encoded[key];
       }
       if (last) {
         for (const key of Object.keys(last)) if (!(key in encoded)) delete state[key];
       }
+      this.lastRows = rowsNow;
       this.last = model;
     }
 
@@ -919,6 +1017,68 @@ ${row(makeRefs("item"))}
 /** The state key running Commands are projected under. */
 const RUNNING = "__running";
 
+type IsRunning = (name: string, groupKey: string | undefined) => boolean;
+
+/** Where one field of a Command's group comes from. */
+type GroupField =
+  | { readonly value: unknown }
+  | { readonly state: ReadonlyArray<string> }
+  | { readonly item: ReadonlyArray<string> };
+
+/** One question the template asks: is this Command (or this group of it) running? */
+interface Flag {
+  readonly name: string;
+  readonly command?: AnyCommand;
+  readonly fields?: Readonly<Record<string, GroupField>>;
+}
+
+const read = (from: unknown, path: ReadonlyArray<string>): unknown => {
+  let at = from;
+  for (const segment of path) {
+    if (at === null || typeof at !== "object") return undefined;
+    at = (at as Record<string, unknown>)[segment];
+  }
+  return at;
+};
+
+/**
+ * Answers a flag from the runtime's running signal. A group's key is the
+ * one Effect UI itself derives: `Command.interrupt` names a Command's group
+ * exactly as a run of it is named. Values are read from the Model, so they
+ * are the types the Command's args take.
+ */
+function ask(isRunning: IsRunning, flag: Flag, model: unknown, item: unknown): boolean {
+  if (!flag.fields || !flag.command) return isRunning(flag.name, undefined);
+  const group: Record<string, unknown> = {};
+  for (const [field, source] of Object.entries(flag.fields)) {
+    group[field] =
+      "value" in source ? source.value : "state" in source ? read(model, source.state) : read(item, source.item);
+  }
+  try {
+    const groupKey = Command.interrupt(flag.command as never, group as never).groupKey;
+    return groupKey !== undefined && isRunning(flag.name, groupKey);
+  } catch {
+    // Values that aren't a valid group (a row still loading) name no run.
+    return false;
+  }
+}
+
+/** `encoded` with each row of the list at `path` carrying its flags. */
+function withRows(
+  encoded: unknown,
+  path: ReadonlyArray<string>,
+  rows: ReadonlyArray<Record<string, boolean>>
+): unknown {
+  if (path.length === 0) {
+    return Array.isArray(encoded)
+      ? encoded.map((item, index) => (isRecord(item) ? { ...item, [RUNNING]: rows[index] ?? {} } : item))
+      : encoded;
+  }
+  if (!isRecord(encoded)) return encoded;
+  const [head, ...rest] = path;
+  return { ...encoded, [head!]: withRows(encoded[head!], rest, rows) };
+}
+
 /**
  * The logic as this host mounts it.
  *
@@ -933,7 +1093,7 @@ function hosted<L extends Component.Members<string, any, any, any, any, any, nev
   logic: L,
   options: {
     readonly model?: unknown;
-    readonly running?: (isRunning: (name: string, groupKey: string | undefined) => boolean) => void;
+    readonly running?: (isRunning: IsRunning, model: unknown) => void;
   }
 ): L {
   if (!("model" in options) && !options.running) return logic;
@@ -953,12 +1113,12 @@ function hosted<L extends Component.Members<string, any, any, any, any, any, nev
         };
       }
       if (prop === "view" && options.running) {
-        const read = options.running;
+        const report = options.running;
         const view = target.view as (...args: Array<unknown>) => unknown;
         return (...args: Array<unknown>) => {
-          const isRunning = args[2] as ((name: string, groupKey: string | undefined) => boolean) | undefined;
+          const isRunning = args[2] as IsRunning | undefined;
           // The first render has none: nothing can be running yet.
-          read(isRunning ?? (() => false));
+          report(isRunning ?? (() => false), args[0]);
           return view(...args);
         };
       }

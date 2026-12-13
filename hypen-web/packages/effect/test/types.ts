@@ -147,3 +147,28 @@ Hypen.component(Logic).make({
 Hypen.component(Logic).make({ layer, props, actions: [], sort: { tasks: (move) => ({ _tag: "Moved", ...move }) } });
 // @ts-expect-error
 Hypen.component(Logic).make({ layer, props, actions: [], sort: { tasks: ({ index }) => Message.RequestedSave() } });
+
+// isRunning per group: the group's fields, as values or references of their type.
+class Remove extends Command.Service<Remove>()("types/Remove", {
+  args: { id: Schema.String, hard: Schema.Boolean },
+  success: Message,
+  group: ["id"],
+}) {}
+Hypen.component(Logic).make({
+  layer,
+  props,
+  view: ({ h, state, forEach, isRunning }) => {
+    isRunning(Remove);
+    isRunning(Remove, { id: "a" });
+    isRunning(Remove, { id: state.title });
+    // @ts-expect-error
+    isRunning(Remove, { id: 1 });
+    // @ts-expect-error
+    isRunning(Remove, { id: state.tasks });
+    // @ts-expect-error
+    isRunning(Remove, { hard: true });
+    // @ts-expect-error
+    isRunning(Save, { id: "a" });
+    return forEach(state.tasks, "id", (task) => h`Text("${isRunning(Remove, { id: task.id })}")`);
+  },
+});

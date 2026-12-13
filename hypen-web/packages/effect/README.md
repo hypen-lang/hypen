@@ -174,6 +174,23 @@ Command's with anything but letters, digits and `_` replaced by `_`
 Effect UI, `update` cannot read it: what `update` decides on belongs in the
 Model.
 
+For a Command with a `group`, pass the group's fields to ask about one
+group. A field can be a value, a Model field, or a list row's field, in
+which case every row gets its own flag:
+
+```ts
+view: ({ h, state, actions, forEach, isRunning }) => h`
+  Text("Deleting the selected one: ${isRunning(DeleteTask, { id: state.selectedId })}")
+  ${forEach(state.tasks, "id", (task) => h`
+    Button { Text("Delete") }
+      .disabled(${isRunning(DeleteTask, { id: task.id })})
+      .onClick(${actions.RequestedDelete({ id: task.id })})`)}`
+```
+
+Hypen templates have no dynamic lookup, so a row's flag is projected onto
+the row itself, as `item.__running.<flag>`; the Model does not contain it.
+Group keys are the ones Effect UI derives for the runs themselves.
+
 ## Which Messages the UI can send
 
 Only the Messages the view dispatches become Hypen actions. A Message that
@@ -249,5 +266,7 @@ expect(app.state()).toEqual({ count: 5, step: 5 })
 - The Model must be a `Schema.Struct` and Messages a `UiSchema.TaggedEnum`.
 - Every Model field is `null` in state until the instance is created, so
   render after `instance.waitForReady()`.
-- `isRunning` is per Command, not per `group`.
+- Per-group `isRunning` needs a `view` function; a string template can
+  only read whole-Command flags. Per-row flags need the list to be a field
+  of the Model, not a list inside a list row.
 - Effect UI is marked experimental upstream, so its API may move.
