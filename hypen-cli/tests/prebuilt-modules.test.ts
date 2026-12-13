@@ -295,7 +295,7 @@ describe.skipIf(skip)("other build targets", () => {
     const { copied, outside } = copyPrebuiltModules(modules, dir, join(dir, "dist"));
     expect(outside).toEqual([]);
     expect(copied).toEqual([
-      { name: "Tally", files: [join(dir, "dist/modules/tally/tally.wasm"), join(dir, "dist/modules/tally/Tally.hypen")] },
+      { name: "Tally", label: "Tally", files: [join(dir, "dist/modules/tally/tally.wasm"), join(dir, "dist/modules/tally/Tally.hypen")] },
     ]);
     expect(existsSync(join(dir, "dist/modules/tally/tally.wasm"))).toBe(true);
 
