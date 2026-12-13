@@ -1,0 +1,16 @@
+{
+  "entry": "App",
+  "modules": [
+    { "name": "App", "wasm": "counter_module.wasm", "ui": "app.hypen", "storage": ["cloud"] },
+    { "name": "Counter", "wasm": "counter_module.wasm", "ui": "counter.hypen", "storage": ["cloud"] },
+    { "name": "Acme__Counter", "wasm": "counter_module.wasm", "ui": "acme_counter.hypen", "storage": ["cloud"] },
+    {
+      "name": "Acme__Mirror",
+      "wasm": "mirror_module.wasm",
+      "ui": "acme_mirror.hypen",
+      "reads": ["counter"],
+      "dispatches": ["counter"],
+      "aliases": { "counter": "Acme__Counter" }
+    }
+  ]
+}

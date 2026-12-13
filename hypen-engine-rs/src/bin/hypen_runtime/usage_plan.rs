@@ -112,6 +112,12 @@ pub fn plan(modules: &[PlanModule<'_>], entry: &str, raw: &HashMap<String, Strin
 
     let mut plan = UsagePlan::default();
     let mut renames: HashMap<String, Vec<(Range<usize>, String)>> = HashMap::new();
+    // Scopes that are spoken for: every listed module's, then each synthetic
+    // one as it is minted. A synthetic name must not land on any of them —
+    // `Counter`'s second usage would otherwise be `Counter__a`, which is
+    // also where an `A` of a package installed under the namespace
+    // `Counter` lives.
+    let mut taken: HashSet<String> = modules.iter().map(|m| m.name.to_lowercase()).collect();
     // (synthetic component name, backing component name)
     let mut synthetic: Vec<(String, &str)> = Vec::new();
 
@@ -135,6 +141,9 @@ pub fn plan(modules: &[PlanModule<'_>], entry: &str, raw: &HashMap<String, Strin
             index_of.insert(distinct_key(&default, None), 0);
             configs.push(default.clone());
         }
+        // Synthetic component name of config `index` (>= 1), at `index - 1`.
+        let mut components: Vec<String> = Vec::new();
+        let mut next_suffix = 1;
         for site in module_sites {
             let (effective, distinct) = site.resolve(&default);
             let index = *index_of.entry(distinct).or_insert_with(|| {
@@ -144,21 +153,23 @@ pub fn plan(modules: &[PlanModule<'_>], entry: &str, raw: &HashMap<String, Strin
             // References to a non-base config are renamed to its synthetic
             // component.
             if index > 0 {
+                while components.len() < index {
+                    components.push(free_synthetic_name(name, &mut next_suffix, &mut taken));
+                }
                 renames
                     .entry(site.template.clone())
                     .or_default()
-                    .push((site.name_range.clone(), synthetic_name(name, index)));
+                    .push((site.name_range.clone(), components[index - 1].clone()));
             }
         }
 
         for (index, config) in configs.into_iter().enumerate() {
-            let scope = if index == 0 {
-                name.to_lowercase()
-            } else {
-                let component = synthetic_name(name, index);
-                let scope = component.to_lowercase();
-                synthetic.push((component, name));
-                scope
+            let scope = match index.checked_sub(1).and_then(|extra| components.get(extra)) {
+                None => name.to_lowercase(),
+                Some(component) => {
+                    synthetic.push((component.clone(), name));
+                    component.to_lowercase()
+                }
             };
             plan.instances.push(PlannedInstance {
                 scope,
@@ -205,9 +216,17 @@ fn collect_ref_sites(
     }
 }
 
-/// The synthetic component name for a module's `index`-th extra config.
-fn synthetic_name(module: &str, index: usize) -> String {
-    format!("{module}__{}", alpha_suffix(index))
+/// The synthetic component name for a module's next extra config:
+/// `module__a`, `module__b`, … skipping any whose scope is `taken` (and
+/// taking the one it returns).
+fn free_synthetic_name(module: &str, next_suffix: &mut usize, taken: &mut HashSet<String>) -> String {
+    loop {
+        let component = format!("{module}__{}", alpha_suffix(*next_suffix));
+        *next_suffix += 1;
+        if taken.insert(component.to_lowercase()) {
+            return component;
+        }
+    }
 }
 
 /// `1 → a`, `2 → b`, … `27 → aa`. Letters only, deliberately: the parser
@@ -287,6 +306,84 @@ mod tests {
         );
         assert_eq!(p.sources["App"], raw["App"], "nothing to rewrite");
         assert_eq!(p.sources.len(), 2, "no synthetic sources");
+    }
+
+    /// A module of a package installed under a namespace is `Ns__Name`; a
+    /// second usage of it gets a synthetic name on top of that, and its
+    /// template's own declaration is renamed with it.
+    #[test]
+    fn a_namespaced_module_gets_per_usage_instances_like_any_other() {
+        let modules = [
+            PlanModule { name: "App", stateful: true },
+            PlanModule { name: "Acme__Mirror", stateful: true },
+        ];
+        let raw = HashMap::from([
+            (
+                "App".to_string(),
+                "module App { Column { Acme__Mirror() Acme__Mirror(key: \"second\") } }".to_string(),
+            ),
+            (
+                "Acme__Mirror".to_string(),
+                "module Acme__Mirror { Text(\"@{state.seen}\") }".to_string(),
+            ),
+        ]);
+        let p = plan(&modules, "App", &raw);
+        assert_eq!(
+            scopes(&p),
+            vec![
+                ("app", &json!({})),
+                ("acme__mirror", &json!({})),
+                ("acme__mirror__a", &json!({})),
+            ]
+        );
+        assert_eq!(p.instances[2].backing, "Acme__Mirror");
+        assert_eq!(
+            p.sources["App"],
+            "module App { Column { Acme__Mirror() Acme__Mirror__a(key: \"second\") } }"
+        );
+        assert_eq!(
+            p.sources["Acme__Mirror__a"],
+            "module Acme__Mirror__a { Text(\"@{state.seen}\") }"
+        );
+    }
+
+    /// `Counter`'s second usage would be `Counter__a` — the scope of the
+    /// module `Counter__A` (an `A` installed under the namespace `Counter`).
+    /// A synthetic name never lands on a scope that is spoken for.
+    #[test]
+    fn a_synthetic_name_never_takes_a_listed_modules_scope() {
+        let modules = [
+            PlanModule { name: "App", stateful: true },
+            PlanModule { name: "Counter", stateful: true },
+            PlanModule { name: "Counter__A", stateful: true },
+        ];
+        let listed = "module Counter__A { Text(\"@{state.n}\") }";
+        let raw = HashMap::from([
+            (
+                "App".to_string(),
+                "module App { Column { Counter() Counter(start: 5) Counter(start: 6) Counter__A() } }"
+                    .to_string(),
+            ),
+            ("Counter".to_string(), COUNTER.to_string()),
+            ("Counter__A".to_string(), listed.to_string()),
+        ]);
+        let p = plan(&modules, "App", &raw);
+        let mut all: Vec<&str> = p.instances.iter().map(|i| i.scope.as_str()).collect();
+        assert_eq!(
+            all,
+            ["app", "counter", "counter__b", "counter__c", "counter__a"],
+            "one instance per scope"
+        );
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 5);
+        assert_eq!(p.instances[4].backing, "Counter__A");
+        assert_eq!(p.sources["Counter__A"], listed, "the listed module keeps its template");
+        assert_eq!(
+            p.sources["App"],
+            "module App { Column { Counter() Counter__b(start: 5) Counter__c(start: 6) Counter__A() } }"
+        );
+        assert!(p.sources["Counter__b"].starts_with("module Counter__b(start: 0)"));
     }
 
     #[test]

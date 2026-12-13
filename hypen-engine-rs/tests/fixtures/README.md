@@ -8,12 +8,12 @@ rebuild it.
 
 | Fixture | Source | Used by |
 |---------|--------|---------|
-| `counter_module.wasm` | `src/stub-module` (Rust, `/wit` `module`) | `test_module_host.rs`, `test_module_host_async.rs`, `test_hypen_runtime.rs`, `app/`, `app_acl/`, `app_async/`, `app_stateless/` |
+| `counter_module.wasm` | `src/stub-module` (Rust, `/wit` `module`) | `test_module_host.rs`, `test_module_host_async.rs`, `test_hypen_runtime.rs`, `app/`, `app_acl/`, `app_async/`, `app_namespaced/`, `app_stateless/` |
 | `seeded_module.wasm` | `src/seeded-module` (Rust, `/wit` `module`) | `test_hypen_runtime.rs` |
 | `effects_module.wasm` | `src/effects-module` (Rust, `/wit` `module`) | `test_hypen_runtime.rs` |
 | `limits_module.wasm` | `src/limits-module` (Rust, `/wit` `module`) | `test_module_host.rs` |
 | `sandbox_module.wasm` | `src/sandbox-module` (Rust, `/wit` `module`; probes env, args, filesystem, stdin and `wasi:sockets` through `std`) | `test_module_host.rs` |
-| `mirror_module.wasm` | `src/xmod-module` (Rust, `/wit` `module-x`) | `test_module_host.rs`, `app_acl/` |
+| `mirror_module.wasm` | `src/xmod-module` (Rust, `/wit` `module-x`) | `test_module_host.rs`, `app_acl/`, `app_namespaced/` (a package installed under a namespace: `aliases` in app.json) |
 | `fetcher_module.wasm` | `src/fetcher-module` (Rust, `/wit` `module-x` + `wasi:http` via `waki`) | `test_module_host.rs`, `test_uniffi_host.rs`, `test_hypen_runtime.rs` |
 | `deferred_http_module.wasm` | `src/deferred-http-module` (Rust, `/wit` `module-x` + `hypen:http/deferred`) | `test_module_host_http.rs`, `test_hypen_runtime_http.rs` (which copies it into a temp app dir for its `--app` case) |
 | `deferred_http_async_module.wasm` | `src/deferred-http-async-module` (Rust, `/wit-v0_2` CM-async `module-x` + `hypen:http/deferred`) | `test_module_host_http.rs` |
@@ -45,6 +45,7 @@ cd hypen-engine-rs/tests/fixtures
 cp counter_module.wasm app/ && cp counter_module.wasm app_stateless/
 cp counter_module.wasm mirror_module.wasm fetcher_module.wasm app_acl/
 cp counter_module.wasm async_counter_module.wasm app_async/
+cp counter_module.wasm mirror_module.wasm app_namespaced/
 git add -f app*/*.wasm
 ```
 

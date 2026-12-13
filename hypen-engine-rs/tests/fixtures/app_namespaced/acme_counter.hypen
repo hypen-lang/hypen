@@ -1,0 +1,8 @@
+module Acme__Counter {
+    Column {
+        Text("Acme count: @{state.count}")
+        Button("@actions.increment") {
+            Text("+1")
+        }
+    }
+}

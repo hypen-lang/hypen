@@ -1251,6 +1251,117 @@ fn serve_app_denies_cross_module_read_without_grant() {
     );
 }
 
+// ── --app with a namespaced package (`aliases`) ─────────────────────────────
+
+const APP_NAMESPACED_MANIFEST: &str = "tests/fixtures/app_namespaced/app.json";
+
+/// POST one action to `/dispatch` and return the response envelope, which
+/// must be a success.
+fn dispatch_ok(s: &Server, action: &str) -> serde_json::Value {
+    let request = serde_json::json!({ "action": action }).to_string();
+    let (status, body) = http_request("POST", &s.url("/dispatch"), Some(&request)).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        status == 200 && v.get("error").is_none_or(|e| e.is_null()),
+        "`{action}` failed ({status}): {body}"
+    );
+    v
+}
+
+/// An app that has a `Counter` of its own and uses a package installed under
+/// the namespace `Acme`, whose internal modules are `Counter` and `Mirror`
+/// (`tests/fixtures/app_namespaced`: what `hypen build --target wasm` writes
+/// — renamed templates, and `aliases` for the Mirror, whose code addresses
+/// its sibling by the literal name "counter").
+///
+/// The Mirror's read, cross-dispatch and subscription must all land on
+/// `acme__counter`, never on the app's own `counter`; and a second,
+/// per-usage instance of the Mirror (`Acme__Mirror(key: "second")` → scope
+/// `acme__mirror__a`) inherits the same grants and aliases.
+#[test]
+fn serve_app_runs_a_namespaced_package_through_its_aliases() {
+    let s = start_serve_app_with(APP_NAMESPACED_MANIFEST);
+
+    // Every scope is there, including the per-usage second Mirror.
+    let (status, body) = http_request("GET", &s.url("/state"), None).unwrap();
+    assert_eq!(status, 200, "{body}");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let mut scopes: Vec<&str> = state["states"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no states in {body}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    scopes.sort_unstable();
+    assert_eq!(
+        scopes,
+        ["acme__counter", "acme__mirror", "acme__mirror__a", "app", "counter"],
+        "{body}"
+    );
+
+    // The two counters are told apart: the app's own goes to 1, the
+    // package's to 2.
+    dispatch_ok(&s, "Counter:increment");
+    dispatch_ok(&s, "Acme__Counter:increment");
+    let v = dispatch_ok(&s, "Acme__Counter:increment");
+    assert_eq!(v["states"]["counter"]["count"], 1, "{v}");
+    assert_eq!(v["states"]["acme__counter"]["count"], 2, "{v}");
+
+    // READ by the guest's name "counter": the package's counter, not the
+    // app's. (Both Mirrors subscribed on activation, so both already follow
+    // it; `pull` reads explicitly.)
+    let v = dispatch_ok(&s, "Acme__Mirror:pull");
+    assert_eq!(v["states"]["acme__mirror"]["seen"], 2, "{v}");
+    let v = dispatch_ok(&s, "Acme__Mirror__a:pull");
+    assert_eq!(v["states"]["acme__mirror__a"]["seen"], 2, "{v}");
+
+    // DISPATCH by the guest's name: `bump` sends `increment` to "counter".
+    // SUBSCRIBE: both Mirror instances watch "counter".count and re-pull.
+    let v = dispatch_ok(&s, "Acme__Mirror:bump");
+    assert_eq!(v["states"]["acme__counter"]["count"], 3, "{v}");
+    assert_eq!(v["states"]["counter"]["count"], 1, "the app's own counter is untouched: {v}");
+    assert_eq!(v["states"]["acme__mirror"]["seen"], 3, "{v}");
+    assert_eq!(v["states"]["acme__mirror__a"]["seen"], 3, "{v}");
+
+    // The second instance dispatches through the same alias.
+    let v = dispatch_ok(&s, "Acme__Mirror__a:bump");
+    assert_eq!(v["states"]["acme__counter"]["count"], 4, "{v}");
+    assert_eq!(v["states"]["acme__mirror"]["seen"], 4, "{v}");
+    assert_eq!(v["states"]["acme__mirror__a"]["seen"], 4, "{v}");
+
+    // A change to the app's own `counter` notifies neither Mirror.
+    let v = dispatch_ok(&s, "Counter:increment");
+    assert_eq!(v["states"]["counter"]["count"], 2, "{v}");
+    assert_eq!(v["states"]["acme__mirror"]["seen"], 4, "{v}");
+    assert_eq!(v["states"]["acme__mirror__a"]["seen"], 4, "{v}");
+
+    // The rendered tree shows each scope's own state, both Mirror usages
+    // included.
+    let (status, body) = http_request("GET", &s.url("/patches"), None).unwrap();
+    assert_eq!(status, 200);
+    for (text, times) in [("Own count: 2", 1), ("Acme count: 4", 1), ("Mirror seen: 4", 2)] {
+        assert_eq!(body.matches(text).count(), times, "`{text}` in {body}");
+    }
+
+    // The package's button belongs to the package's counter.
+    let tree: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let button = tree
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["type"] == "create" && p["elementType"] == "Button")
+        .and_then(|p| p["id"].as_str())
+        .expect("the package counter's Button")
+        .to_string();
+    let request = serde_json::json!({ "action": "increment", "sender": button }).to_string();
+    let (status, body) = http_request("POST", &s.url("/dispatch"), Some(&request)).unwrap();
+    assert_eq!(status, 200, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["states"]["acme__counter"]["count"], 5, "{v}");
+    assert_eq!(v["states"]["counter"]["count"], 2, "{v}");
+    assert_eq!(v["states"]["acme__mirror__a"]["seen"], 5, "{v}");
+}
+
 // ── config-seeded init: declaration-site `module X(args)` seeds init(config) ─
 
 const SEEDED: &str = "tests/fixtures/seeded_module.wasm";

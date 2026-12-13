@@ -1,0 +1,3 @@
+module Acme__Mirror {
+    Text("Mirror seen: @{state.seen}")
+}

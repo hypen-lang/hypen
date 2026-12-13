@@ -1,0 +1,14 @@
+// What `hypen build --target wasm` leaves for an app that has a `Counter` of
+// its own and uses a package installed under the namespace `Acme`, whose
+// internal modules are `Counter` and `Mirror`: the package's templates are
+// renamed to `Acme__Counter` / `Acme__Mirror`, and the Mirror — whose code
+// addresses its sibling as "counter" — gets `aliases` in app.json.
+module App {
+    Column {
+        Text("App scope count: @{state.count}")
+        Counter()
+        Acme__Counter()
+        Acme__Mirror()
+        Acme__Mirror(key: "second")
+    }
+}
