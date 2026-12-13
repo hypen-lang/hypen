@@ -41,6 +41,13 @@ fn bad(msg: impl std::fmt::Display) -> HypenError {
     HypenError::ModuleHostError(msg.to_string())
 }
 
+/// A byte limit from the config as this target's `usize`. A value past the
+/// address space (a 64-bit number on a 32-bit device) means "as much as
+/// there can be", never the wrapped-around small number a cast would give.
+fn byte_limit(bytes: u64) -> usize {
+    usize::try_from(bytes).unwrap_or(usize::MAX)
+}
+
 /// `{"maxMemoryBytes"?: u64, "maxCallMs"?: u64, "maxStorageValueBytes"?: u64,
 ///  "maxStorageBytes"?: u64, "interpreter"?: bool, "dataDir"?: string,
 ///  "cacheDir"?: string}` — all optional (see [`HostConfig`] for the
@@ -54,16 +61,16 @@ fn parse_config(config_json: &str) -> Result<HostConfig, HypenError> {
     };
     let mut config = HostConfig::default();
     if let Some(m) = v["maxMemoryBytes"].as_u64() {
-        config.limits.max_memory_bytes = m as usize;
+        config.limits.max_memory_bytes = byte_limit(m);
     }
     if let Some(ms) = v["maxCallMs"].as_u64() {
         config.limits.max_call = Duration::from_millis(ms);
     }
     if let Some(b) = v["maxStorageValueBytes"].as_u64() {
-        config.limits.max_storage_value_bytes = b as usize;
+        config.limits.max_storage_value_bytes = byte_limit(b);
     }
     if let Some(b) = v["maxStorageBytes"].as_u64() {
-        config.limits.max_storage_bytes = b as usize;
+        config.limits.max_storage_bytes = byte_limit(b);
     }
     if v["interpreter"].as_bool().unwrap_or(false) {
         config.strategy = ExecStrategy::Interpreter;
@@ -330,5 +337,32 @@ impl HypenModuleHost {
             })
             .collect();
         serde_json::Value::Array(list).to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_limits_saturate_instead_of_wrapping() {
+        assert_eq!(byte_limit(0), 0);
+        assert_eq!(byte_limit(64 << 20), 64 << 20);
+        // Past the address space of any target: the cap, not `bytes mod 2^N`
+        // (which made 4 GiB a zero-byte memory limit on a 32-bit device).
+        assert_eq!(byte_limit(u64::MAX), usize::MAX);
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(byte_limit(1 << 32), usize::MAX);
+
+        let Ok(config) = parse_config(
+            r#"{"maxMemoryBytes": 1048576, "maxStorageValueBytes": 18446744073709551615,
+                "maxStorageBytes": 4096, "maxCallMs": 250}"#,
+        ) else {
+            panic!("a valid config");
+        };
+        assert_eq!(config.limits.max_memory_bytes, 1 << 20);
+        assert_eq!(config.limits.max_storage_value_bytes, usize::MAX);
+        assert_eq!(config.limits.max_storage_bytes, 4096);
+        assert_eq!(config.limits.max_call, Duration::from_millis(250));
     }
 }
