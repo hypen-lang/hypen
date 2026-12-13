@@ -73,6 +73,33 @@ impl TextEngine {
         }
     }
 
+    /// Add a font (TTF / OTF bytes, one face or a collection) to the
+    /// font database, for apps that ship their own typeface instead of
+    /// relying on what the OS has installed. Follow with
+    /// [`Self::set_default_family`] to make it the face text is set in.
+    pub fn add_font(&mut self, data: Vec<u8>) {
+        self.fonts.db_mut().load_font_data(data);
+        self.clear_measure_cache();
+    }
+
+    /// Make `family` the face every text run is set in (the renderer
+    /// shapes everything as `sans-serif`). A family that is not in the
+    /// database is ignored with a warning — text would otherwise fall
+    /// back glyph by glyph.
+    pub fn set_default_family(&mut self, family: &str) {
+        let known = self
+            .fonts
+            .db()
+            .faces()
+            .any(|face| face.families.iter().any(|(name, _)| name == family));
+        if !known {
+            log::warn!("default font family {family:?} is not loaded; keeping the system default");
+            return;
+        }
+        self.fonts.db_mut().set_sans_serif_family(family);
+        self.clear_measure_cache();
+    }
+
     /// Drop the cached measurements + rasters. Call when the font
     /// system gains new fonts, or on a heavy memory-pressure signal.
     /// Both caches auto-evict at their caps so ordinary use never

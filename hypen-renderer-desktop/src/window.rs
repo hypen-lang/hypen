@@ -1261,6 +1261,18 @@ impl App {
         }
     }
 
+    /// Add an app-supplied font and optionally make one family the
+    /// default face. See [`crate::DesktopApp::font`].
+    pub fn set_fonts(&mut self, fonts: Vec<Vec<u8>>, default_family: Option<&str>) {
+        let text = self.painter.text_engine_mut();
+        for data in fonts {
+            text.add_font(data);
+        }
+        if let Some(family) = default_family {
+            text.set_default_family(family);
+        }
+    }
+
     /// Set the window / taskbar icon. Applied on window creation in
     /// `resumed` (Windows + Linux/X11; no-op on macOS and Wayland).
     pub fn set_window_icon(&mut self, icon: Option<winit::window::Icon>) {

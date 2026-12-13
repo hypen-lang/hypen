@@ -29,6 +29,8 @@ pub struct DesktopApp {
     unified_titlebar: bool,
     reduced_motion: Option<bool>,
     window_icon: Option<winit::window::Icon>,
+    fonts: Vec<Vec<u8>>,
+    default_font: Option<String>,
     safe_area_insets: crate::layout::SafeAreaInsets,
     #[cfg(feature = "dev-overlay")]
     dev_overlay_top: f32,
@@ -45,6 +47,8 @@ impl DesktopApp {
             unified_titlebar: false,
             reduced_motion: None,
             window_icon: None,
+            fonts: Vec::new(),
+            default_font: None,
             safe_area_insets: crate::layout::SafeAreaInsets::default(),
             #[cfg(feature = "dev-overlay")]
             dev_overlay_top: 8.0,
@@ -151,6 +155,21 @@ impl DesktopApp {
     /// (see [`Self::safe_area_insets`]). No-op on other platforms.
     pub fn unified_titlebar(mut self, on: bool) -> Self {
         self.unified_titlebar = on;
+        self
+    }
+
+    /// Ship a font with the app: TTF / OTF bytes (typically
+    /// `include_bytes!`), added to the font database next to the system
+    /// fonts. Call once per file (one per weight for a static family).
+    pub fn font(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.fonts.push(bytes.into());
+        self
+    }
+
+    /// The family all text is set in, by name — usually one added with
+    /// [`Self::font`]. Without it the platform's sans-serif is used.
+    pub fn default_font(mut self, family: impl Into<String>) -> Self {
+        self.default_font = Some(family.into());
         self
     }
 
@@ -367,6 +386,7 @@ impl DesktopApp {
         app.set_shortcuts(self.shortcuts.clone());
         app.set_unified_titlebar(self.unified_titlebar);
         app.set_window_icon(self.window_icon.clone());
+        app.set_fonts(self.fonts, self.default_font.as_deref());
         app.set_safe_area_insets(self.safe_area_insets);
         #[cfg(feature = "dev-overlay")]
         app.set_dev_overlay_top(self.dev_overlay_top);
