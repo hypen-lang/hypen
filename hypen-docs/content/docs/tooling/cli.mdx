@@ -60,7 +60,7 @@ The first time you run the CLI interactively on a machine it shows a short tour.
 | [`hypen check [path...]`](#hypen-check) | Accessibility + template checks (`hypen a11y`: accessibility only) |
 | [`hypen studio`](#hypen-studio) | Hypen Studio IDE |
 | [`hypen test`](#hypen-test) | Studio Test Mode |
-| [`hypen run <android\|ios\|desktop>`](#hypen-run) | Launch the app on a device, simulator or desktop runner |
+| [`hypen run <android\|ios\|desktop\|wasm>`](#hypen-run) | Launch the app on a device, simulator or desktop runner, or run the WASM build with `hypen-runtime` |
 
 ### `hypen init`
 
@@ -278,7 +278,7 @@ On failure the build exits 1 with `Build failed: <reason>`, for example when `@h
 
 #### `hypen build --target wasm`
 
-Builds a component project into portable WebAssembly components instead of a site: `<outDir>/wasm/` gets one `<Module>.wasm` per stateful module, each component's `<Module>.hypen` template, and an `app.json` manifest that runs offline with `hypen-runtime --app dist/wasm/app.json`. `--keep-temp` keeps the intermediate files in `<outDir>/.wasm-temp`; `--minify` and `--sourcemap` don't apply.
+Builds a component project into portable WebAssembly components instead of a site: `<outDir>/wasm/` gets one `<Module>.wasm` per stateful module, each component's `<Module>.hypen` template, and an `app.json` manifest that runs offline with [`hypen run wasm`](#wasm-hypen-runtime) (which fetches `hypen-runtime` for you) or `hypen-runtime --app dist/wasm/app.json`. `--keep-temp` keeps the intermediate files in `<outDir>/.wasm-temp`; `--minify` and `--sourcemap` don't apply.
 
 The build works in a private directory and swaps the finished output into `<outDir>/wasm` at the end, so a failed or interrupted build leaves the previous output untouched. `<outDir>/wasm` is replaced as a whole: the build refuses to run if that directory holds anything other than earlier build output (`.wasm`, `.hypen`, `app.json`, `hypen-modules.json`), or if it overlaps the project's sources.
 
@@ -622,6 +622,36 @@ A `--runner` path that doesn't exist, or a file that isn't executable, exits 1 w
 
 The runner's output is appended to `~/.hypen/runners/browser.log`. If it exits within about 1.5 seconds of launch, the CLI prints the exit code and the end of the log and exits 1, instead of reporting a successful launch.
 
+#### WASM (`hypen-runtime`)
+
+`hypen run wasm` runs the [`hypen build --target wasm`](#hypen-build---target-wasm) output in `hypen-runtime`, the native host, and serves it on `127.0.0.1` with the reference web client at `/`. It works for TypeScript, Rust and Go component projects, and runs in the foreground until Ctrl+C.
+
+```bash
+hypen run wasm                                  # build if needed, serve http://127.0.0.1:3000/
+hypen run wasm --port 8080 --data-dir .data
+hypen run wasm --app path/to/app.json           # any built app, no project needed
+hypen run wasm --runner ./target/release/hypen-runtime
+```
+
+| Flag | Meaning |
+|------|---------|
+| `--port`, `-p` | Port to serve on (default: `hypen.json` `port`, else 3000) |
+| `--app <app.json>` | Run this manifest; nothing is built |
+| `--no-build` | Run the existing `<outDir>/wasm` as is (by default it is rebuilt when missing or older than the sources) |
+| `--outDir`, `-o` | Where the WASM build is (default: `hypen.json` `outDir`, else `dist`) |
+| `--data-dir <dir>` | Persist module `local` / `app` storage under the directory |
+| `--cache-dir <dir>` | Compiled-module cache (default: `~/.hypen/runtime-cache`, created private). The runtime executes what this directory holds and refuses one other users can write to |
+| `--runner <path>` | The `hypen-runtime` binary to use |
+| `--clean` | Delete the downloaded `hypen-runtime` and fetch it again |
+
+The binary is the first of: `--runner`, `HYPEN_RUNTIME_BIN`, a `hypen-runtime` on `PATH` whose `--version` is the CLI's version, and the prebuilt one for the CLI's version. The prebuilt binary is downloaded on first use from the matching [GitHub release](https://github.com/hypen-lang/hypen/releases) (`hypen-runtime-<version>-<target>.tar.gz`, `.zip` on Windows), checked against the release's `SHA256SUMS` (a missing or mismatching entry is refused, and nothing is cached), and kept in `~/.hypen/runners/hypen-runtime/<version>/<target>/`. Prebuilt binaries exist for Linux x86-64 and aarch64 (glibc), macOS Apple Silicon and Intel, and Windows x86-64. Offline, or on another platform, the command exits 1 with the release page and the build-from-source command:
+
+```bash
+cargo build --release --locked -p hypen-engine --features runtime-bin --bin hypen-runtime
+```
+
+The [WASM modules guide](/docs/guide/wasm-modules#running-a-built-app-hypen-run-wasm) shows how to download and verify a binary by hand.
+
 ## Component Discovery
 
 The CLI discovers components by recursively scanning the `components` directory. Several naming conventions are supported (folder-based, index-based, sibling files, and single-file).
@@ -666,7 +696,7 @@ DEBUG=hypen:* hypen dev
 ### Clearing generated files and caches
 
 - `.hypen/` in the project holds files the CLI generates (`hypen generate` output and the build's intermediate files). It is git-ignored and safe to delete.
-- `hypen run <platform> --clean` deletes the cached runner in `~/.hypen/runners/` and downloads a fresh one.
+- `hypen run <platform> --clean` deletes the cached runner in `~/.hypen/runners/` and downloads a fresh one (`hypen run wasm --clean`: the downloaded `hypen-runtime`; the compiled-module cache `~/.hypen/runtime-cache` can be deleted by hand).
 
 ## See Also
 

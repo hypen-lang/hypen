@@ -631,6 +631,36 @@ await new RemoteServer()
 | `hypen build --target wasm` | Yes. A prebuilt module is copied into the output and listed in `app.json` with its grants, next to the modules compiled from source |
 | `hypen build` for a component project (browser SPA) | No. The build stops with `PREBUILT_UNSUPPORTED_TARGET`: the browser engine cannot run hosted modules |
 | Cloudflare Workers (`@hypen-space/cf`) | No. Defining the worker throws `Hosted WASM modules are not supported on Cloudflare Workers yet` |
+| `hypen-runtime` (`hypen run wasm`) | Yes. The whole app is WASM: every stateful module, the entry included, is a component, run natively with no Node or Bun |
+
+## Running a built app: `hypen run wasm`
+
+A component project built with [`hypen build --target wasm`](/docs/tooling/cli#hypen-build---target-wasm) runs in `hypen-runtime`, the native host, with no JavaScript server:
+
+```bash
+hypen run wasm                                 # build if needed, then serve http://127.0.0.1:3000/
+hypen run wasm --port 8080 --data-dir .data    # storage survives restarts
+hypen run wasm --app dist/wasm/app.json --no-build
+```
+
+The command rebuilds `dist/wasm` when it is missing or older than the sources, finds a `hypen-runtime` (`--runner <path>`, then `HYPEN_RUNTIME_BIN`, then one on `PATH` whose `--version` matches the CLI's version, then its own download), and serves the app on `127.0.0.1` with the reference web client at `/`. Compiled modules are cached in `~/.hypen/runtime-cache` (created readable by you only: the runtime executes what is in it), so the second start skips compilation. See [`hypen run wasm`](/docs/tooling/cli#wasm-hypen-runtime) for every flag.
+
+**The download.** Each release attaches `hypen-runtime-<version>-<target>.tar.gz` (`.zip` on Windows) for Linux x86-64 and aarch64 (glibc 2.35 or newer), macOS Apple Silicon and Intel (macOS 11 or newer) and Windows x86-64, and one `SHA256SUMS` covering them. The CLI fetches the archive for its own version, refuses it unless its SHA-256 matches the entry in `SHA256SUMS`, and caches the binary in `~/.hypen/runners/hypen-runtime/<version>/<target>/`. `--clean` deletes the cache. The binaries are not code-signed.
+
+**By hand.** Download the archive for your platform and `SHA256SUMS` from the [release page](https://github.com/hypen-lang/hypen/releases), then:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS          # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+tar -xzf hypen-runtime-0.6.7-x86_64-unknown-linux-gnu.tar.gz
+./hypen-runtime-0.6.7-x86_64-unknown-linux-gnu/hypen-runtime --app dist/wasm/app.json --serve 3000
+```
+
+**From source**, for any other platform (needs Rust), from a checkout of [the Hypen repository](https://github.com/hypen-lang/hypen):
+
+```bash
+cargo build --release --locked -p hypen-engine --features runtime-bin --bin hypen-runtime
+hypen run wasm --runner /path/to/hypen/target/release/hypen-runtime
+```
 
 ## Limits
 

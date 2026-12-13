@@ -31,7 +31,8 @@ hypen-cli/
 │   ├── modules/              # `hypen add` / `remove` / `modules` / `pack` (see "Module packages" below)
 │   ├── init/                 # `hypen init` generators (typescript / go / kotlin)
 │   ├── check.ts, check-template.ts, theme.ts   # `hypen check` / `a11y` / `theme`
-│   ├── run.ts                # Android/iOS/desktop native runner
+│   ├── run.ts                # Android/iOS/desktop native runner (+ the download helpers runtime.ts reuses)
+│   ├── runtime.ts            # `hypen run wasm`: hypen-runtime resolution, verified download + cache, exec
 │   ├── skills.ts             # AI agent skill installation
 │   ├── skill-content.ts      # Hypen DSL skill documentation
 │   ├── colors.ts             # ANSI color utilities
@@ -78,6 +79,7 @@ bun bin/hypen.ts studio           # Test Studio IDE
 | `hypen studio` | Launch Studio IDE |
 | `hypen test` | Launch Studio directly into Test Mode; boots a RemoteServer for the entry module when run inside a project, opens in connect-only mode otherwise |
 | `hypen run android\|ios\|desktop` | Run on native device/simulator, or the desktop runner |
+| `hypen run wasm` | Build `--target wasm` if stale, then serve it with `hypen-runtime` (`--runner` → `$HYPEN_RUNTIME_BIN` → PATH with matching `--version` → release download for the CLI's version, SHA256SUMS-verified, cached in `~/.hypen/runners/hypen-runtime/<version>/<target>/`); `--app`, `--no-build`, `--port`, `--data-dir`, `--cache-dir` (default private `~/.hypen/runtime-cache`), `--clean`. Assets come from `.github/workflows/runtime-binaries.yml`: names and archive layout are shared with `src/runtime.ts`. Tests: `tests/runtime.test.ts` (downloader stubbed) |
 | `hypen check` / `a11y` / `theme export` | Template + accessibility checks; design-token export |
 
 ## Architecture

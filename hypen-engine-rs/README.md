@@ -182,6 +182,31 @@ Components natively (`WasmtimeHost`, `WasmtimeHostAsync`, `DualHost`); the
 `src/module_host/wasmtime/mod.rs`; this section is what an embedder or a
 runtime user needs to know.
 
+### Getting `hypen-runtime`
+
+Every release attaches prebuilt binaries (built and smoke-tested by
+`.github/workflows/runtime-binaries.yml`):
+`hypen-runtime-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu`,
+`aarch64-unknown-linux-gnu` (glibc 2.35+), `aarch64-apple-darwin`,
+`x86_64-apple-darwin` (macOS 11+), and `hypen-runtime-<version>-x86_64-pc-windows-msvc.zip`,
+each holding the binary, `LICENSE` and a README, plus one `SHA256SUMS` over
+all of them. The binaries are unsigned.
+
+- `hypen run wasm` (the CLI) builds the app if needed, downloads the
+  binary for the CLI's own version, checks it against `SHA256SUMS`, caches
+  it under `~/.hypen/runners/hypen-runtime/` and serves the app with a
+  private `--cache-dir`. `--runner <path>` / `HYPEN_RUNTIME_BIN` use your
+  own build instead.
+- By hand: download the archive and `SHA256SUMS` from the release page,
+  `sha256sum --check --ignore-missing SHA256SUMS` (macOS: `shasum -a 256
+  --check --ignore-missing SHA256SUMS`), unpack, run.
+- From source (any other platform):
+  `cargo build --release --locked -p hypen-engine --features runtime-bin --bin hypen-runtime`
+  from the workspace root; the binary is `target/release/hypen-runtime`.
+
+`hypen-runtime --version` prints the usage, whose first line is
+`hypen-runtime <version> — …`.
+
 ### Startup cost and the compilation cache
 
 Compiling a component is the expensive part of start-up — seconds for a

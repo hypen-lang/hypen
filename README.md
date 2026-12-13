@@ -471,7 +471,15 @@ hypen pack                    # dist/pack/: an npm-publishable package (publishe
 hypen add @acme/checkout      # in the app: review what each module requests, grant, record in hypen.json + hypen.lock.json
 ```
 
-Then use it like any module (`Checkout {}` in a template) under `hypen dev` or `RemoteServer` (add `@hypen-space/module-host` to the app). See the [WASM Modules guide](https://docs.hypen.space/docs/guide/wasm-modules), the [security model](https://docs.hypen.space/docs/guide/wasm-module-security), and [`examples/wasm-module`](examples/wasm-module) / [`examples/wasm-http`](examples/wasm-http). The same components also run without a server in the `hypen-runtime` reference binary (`cargo build --release --features runtime-bin --bin hypen-runtime` in `hypen-engine-rs/`; `hypen-runtime --app dist/wasm/app.json`).
+Then use it like any module (`Checkout {}` in a template) under `hypen dev` or `RemoteServer` (add `@hypen-space/module-host` to the app). See the [WASM Modules guide](https://docs.hypen.space/docs/guide/wasm-modules), the [security model](https://docs.hypen.space/docs/guide/wasm-module-security), and [`examples/wasm-module`](examples/wasm-module) / [`examples/wasm-http`](examples/wasm-http).
+
+A component project built with `hypen build --target wasm` also runs with no Node or Bun server, in the native `hypen-runtime`:
+
+```bash
+hypen run wasm                # builds if needed, fetches hypen-runtime, serves http://127.0.0.1:3000/
+```
+
+`hypen run wasm` downloads the prebuilt `hypen-runtime` for the CLI's own version from the GitHub release (Linux x86_64/aarch64, macOS arm64/x86_64, Windows x86_64), checks it against the release's `SHA256SUMS` and caches it under `~/.hypen/runners/`. To do it by hand, download `hypen-runtime-<version>-<target>.tar.gz` (`.zip` on Windows) and `SHA256SUMS` from the [release page](https://github.com/hypen-lang/hypen/releases), run `sha256sum --check --ignore-missing SHA256SUMS` (macOS: `shasum -a 256 --check --ignore-missing SHA256SUMS`), unpack, and run `hypen-runtime --app dist/wasm/app.json --serve 3000`. Elsewhere, build it from source: `cargo build --release --locked -p hypen-engine --features runtime-bin --bin hypen-runtime`, then `hypen run wasm --runner ./target/release/hypen-runtime`.
 
 ## How It Works
 
