@@ -190,9 +190,9 @@ export function writeHostedManifest(projectDir: string, manifest: HostedManifest
 }
 
 /**
- * The lines to put in a server script so it hosts what hypen.json declares.
- * Works with today's `@hypen-space/server` (`wasmModule`, `wasmModules`,
- * `components`); `server` is the script's `RemoteServer`.
+ * The lines to put in a server script so it hosts what hypen.json declares,
+ * for an `@hypen-space/server` without `loadHostedManifest()` (`wasmModule`,
+ * `wasmModules`, `components` only); `server` is the script's `RemoteServer`.
  */
 export const HOSTED_SNIPPET: readonly string[] = [
   `import { readFileSync } from "node:fs";`,
@@ -204,6 +204,23 @@ export const HOSTED_SNIPPET: readonly string[] = [
   `  : { modules: [], components: [] };`,
   `server.wasmModules(hosted.modules.map((m) => wasmModule(m))).components(hosted.components);`,
 ];
+
+/**
+ * The same, for an `@hypen-space/server` with the `"hosted-manifest"`
+ * feature: `loadHostedManifest()` reads the variable (empty lists without it).
+ */
+export const HOSTED_SNIPPET_SHORT: readonly string[] = [
+  `import { loadHostedManifest } from "@hypen-space/server";`,
+  ``,
+  `// Hosted (WASM) modules declared in hypen.json — resolved by \`hypen dev\`.`,
+  `const hosted = loadHostedManifest();`,
+  `server.wasmModules(hosted.modules).components(hosted.components);`,
+];
+
+/** The snippet for a project whose server has the given `HOSTED_FEATURES` ids. */
+export function hostedSnippet(serverFeatures: ReadonlySet<string>): readonly string[] {
+  return serverFeatures.has("hosted-manifest") ? HOSTED_SNIPPET_SHORT : HOSTED_SNIPPET;
+}
 
 /** Whether the script at `entryPath` already reads the manifest (or wires hosted modules itself). */
 export function entryConsumesHosted(entryPath: string): "manifest" | "by-hand" | "no" {
@@ -229,8 +246,15 @@ export function hostedInstructions(options: {
   consumes: "manifest" | "by-hand" | "no";
   /** The modules / packages concerned, for the first line. */
   what: string;
+  /**
+   * The `HOSTED_FEATURES` ids of the project's `@hypen-space/server`
+   * (`projectServerFeatureIds`): with `"hosted-manifest"` the snippet is the
+   * `loadHostedManifest()` one. Default: none (the long form).
+   */
+  serverFeatures?: ReadonlySet<string>;
 }): string[] {
   const { entry, consumes, what } = options;
+  const snippet = hostedSnippet(options.serverFeatures ?? new Set());
   if (consumes === "manifest") return [`Hosted: ${what} → ${HOSTED_MANIFEST_ENV} (read by ${entry})`];
   const lines =
     consumes === "by-hand"
@@ -247,7 +271,7 @@ export function hostedInstructions(options: {
   return [
     ...lines,
     "",
-    ...HOSTED_SNIPPET.map((line) => `    ${line}`),
+    ...snippet.map((line) => `    ${line}`),
     "",
     `Outside \`hypen dev\` (production) the variable is not set: point it at a manifest you ship, or call`,
     `loadWasmPackage("<package>", { grants }) there — see the docs: tooling/cli#server-entry-projects.`,

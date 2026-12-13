@@ -18,7 +18,7 @@ import { existsSync, readFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { BuildError } from "./build-error.js";
-import { findPackageRoot, resolveFromProject } from "./dev-resolve.js";
+import { findPackageRoot, importFromProject, resolveFromProject } from "./dev-resolve.js";
 import { linkRequirements, readComponentImports } from "./wasm/component-imports.js";
 import type { WasmConfig } from "./wasm/config.js";
 import type { PrebuiltModule } from "./wasm/types.js";
@@ -221,4 +221,18 @@ export function allowDevClientStateUpdates<S>(server: S): S {
   const s = server as { allowClientStateUpdates?: (allow?: boolean) => unknown };
   if (typeof s.allowClientStateUpdates === "function") s.allowClientStateUpdates();
   return server;
+}
+
+/**
+ * {@link serverFeatureIds} of the `@hypen-space/server` the project at
+ * `projectRoot` would load (its own, else the CLI's). Empty when it cannot
+ * be loaded.
+ */
+export async function projectServerFeatureIds(projectRoot: string): Promise<ReadonlySet<string>> {
+  try {
+    const server = await importFromProject("@hypen-space/server", () => import("@hypen-space/server"), projectRoot);
+    return serverFeatureIds(server as object);
+  } catch {
+    return new Set();
+  }
 }

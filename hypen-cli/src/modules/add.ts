@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { BuildError } from "../build-error.js";
 import { entryConsumesHosted, hostedInstructions } from "../hosted-manifest.js";
+import { projectServerFeatureIds } from "../server-compat.js";
 import { bold, boldYellow, dim, pink, yellow } from "../colors.js";
 import { linkRequirements, readComponentImports } from "../wasm/component-imports.js";
 import { packageField, parseWasmConfig, type WasmConfig } from "../wasm/config.js";
@@ -698,6 +699,7 @@ async function review(options: AddOptions, project: AppProject, from: string, ma
       entry: project.entry,
       consumes: entryConsumesHosted(resolve(project.dir, project.entry)),
       what: from,
+      serverFeatures: await projectServerFeatureIds(project.dir),
     });
     say("");
     for (const line of lines) say(`  ${lines.length === 1 ? dim(line) : line}`);

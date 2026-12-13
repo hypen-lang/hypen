@@ -57,6 +57,8 @@ export {
   HOSTED_MANIFEST_ENV,
   HOSTED_MANIFEST_FILE,
   HOSTED_SNIPPET,
+  HOSTED_SNIPPET_SHORT,
+  hostedSnippet,
   hostedManifestOf,
   resolveHostedManifest,
   writeHostedManifest,

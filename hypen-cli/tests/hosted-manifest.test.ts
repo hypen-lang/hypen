@@ -10,17 +10,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawn } from "bun";
-import { RemoteServer, wasmModule } from "@hypen-space/server";
+import { RemoteServer, loadHostedManifest, wasmModule } from "@hypen-space/server";
 import { addPackage, removePackage, scriptedPrompter } from "../src/build-wasm";
 import {
   HOSTED_MANIFEST_ENV,
   HOSTED_SNIPPET,
+  HOSTED_SNIPPET_SHORT,
   entryConsumesHosted,
   hostedInstructions,
   resolveHostedManifest,
   writeHostedManifest,
   type HostedManifest,
 } from "../src/hosted-manifest";
+import { projectServerFeatureIds } from "../src/server-compat";
 import { countersPackage, fixture, haveFixtures, write, writePackage } from "./helpers/module-package";
 
 const CLI = join(import.meta.dir, "..", "bin", "hypen.ts");
@@ -99,6 +101,30 @@ describe.skipIf(skip)("the manifest", () => {
     expect(HOSTED_SNIPPET.join("\n")).toContain("server.wasmModules(hosted.modules.map((m) => wasmModule(m))).components(hosted.components);");
   });
 
+  test("the short snippet (a server with loadHostedManifest) registers the same", async () => {
+    const dir = serverApp("consume-short", "");
+    await addPackage({ projectDir: dir, spec: "./vendor/counters", yes: true, prompter: silent() });
+    const file = writeHostedManifest(dir, (await resolveHostedManifest(dir, wasmOf(dir)))!.manifest);
+    const before = process.env[HOSTED_MANIFEST_ENV];
+    process.env[HOSTED_MANIFEST_ENV] = file;
+    try {
+      const server = new RemoteServer()
+        .module("App", { actions: [], stateKeys: [], initialState: {}, handlers: { onAction: new Map() } } as never)
+        .ui(`module App {\n  Column {\n    Mirror {}\n  }\n}`);
+      // What the snippet does, verbatim.
+      const hosted = loadHostedManifest();
+      server.wasmModules(hosted.modules).components(hosted.components);
+      expect(server.hostedModuleNames).toEqual(["Mirror", "AcmeCounters__Counter"]);
+      await server.prepare();
+      server.stop();
+    } finally {
+      if (before === undefined) delete process.env[HOSTED_MANIFEST_ENV];
+      else process.env[HOSTED_MANIFEST_ENV] = before;
+    }
+    expect(HOSTED_SNIPPET_SHORT.join("\n")).toContain("const hosted = loadHostedManifest();");
+    expect(HOSTED_SNIPPET_SHORT.join("\n")).toContain("server.wasmModules(hosted.modules).components(hosted.components);");
+  });
+
   test("an unreviewed package is an error, not an empty manifest", async () => {
     const dir = serverApp("unreviewed", "");
     await expect(resolveHostedManifest(dir, { packages: { "./vendor/counters": {} } })).rejects.toMatchObject({ code: "NOT_RECORDED" });
@@ -116,6 +142,19 @@ describe("what the author is told", () => {
       expect(loud[0]).toContain("hypen.json declares hosted modules (@acme/checkout), but this is a server-entry project");
       for (const line of HOSTED_SNIPPET) expect(loud).toContain(`    ${line}`);
       expect(loud.join("\n")).toContain("loadWasmPackage(");
+      // A server with `loadHostedManifest()` gets the short form.
+      const short = hostedInstructions({ entry: "./src/app.ts", consumes: "no", what: "@acme/checkout", serverFeatures: new Set(["hosted-manifest"]) });
+      for (const line of HOSTED_SNIPPET_SHORT) expect(short).toContain(`    ${line}`);
+      expect(short.join("\n")).not.toContain("readFileSync");
+      expect(hostedInstructions({ entry: "./src/app.ts", consumes: "no", what: "x", serverFeatures: new Set(["packages"]) })).toEqual(
+        hostedInstructions({ entry: "./src/app.ts", consumes: "no", what: "x" })
+      );
+
+      // Either snippet, pasted in, counts as wired.
+      for (const snippet of [HOSTED_SNIPPET, HOSTED_SNIPPET_SHORT]) {
+        writeFileSync(entry, `${snippet.join("\n")}\nserver.listen(3000);\n`);
+        expect(entryConsumesHosted(entry)).toBe("manifest");
+      }
 
       writeFileSync(entry, `const c = loadWasmPackage("@acme/checkout", {});`);
       expect(entryConsumesHosted(entry)).toBe("by-hand");
@@ -138,7 +177,10 @@ describe("what the author is told", () => {
     await addPackage({ projectDir: dir, spec: "./vendor/counters", yes: true, prompter });
     const screen = prompter.screen.join("\n");
     expect(screen).toContain("this is a server-entry project: ./src/app.ts builds");
-    expect(screen).toContain(HOSTED_SNIPPET[HOSTED_SNIPPET.length - 1]!);
+    // The form that fits the project's server: this repository's has `loadHostedManifest()`.
+    expect((await projectServerFeatureIds(dir)).has("hosted-manifest")).toBe(true);
+    expect(screen).toContain(HOSTED_SNIPPET_SHORT[HOSTED_SNIPPET_SHORT.length - 1]!);
+    expect(screen).not.toContain(HOSTED_SNIPPET[HOSTED_SNIPPET.length - 1]!);
 
     // Once the script reads the manifest, add says only where it goes.
     await removePackage({ projectDir: dir, target: "./vendor/counters", prompter: silent() });

@@ -32,7 +32,7 @@ import { generateKotlinProject } from "../src/init/kotlin.js";
 import { initTargetProblem } from "../src/init/target.js";
 import { nonTsProjectKind, nonTsRunHint, parsePortArg } from "../src/project-kind.js";
 import { findLocalCli, findPackageRoot, importFromProject } from "../src/dev-resolve.js";
-import { allowDevClientStateUpdates } from "../src/server-compat.js";
+import { allowDevClientStateUpdates, projectServerFeatureIds } from "../src/server-compat.js";
 import { isHypenDebugEnv } from "../src/dev-debug.js";
 import { createHypenSourceValidator, formatReloadError } from "../src/dev-diagnostics.js";
 
@@ -852,6 +852,7 @@ async function runServerEntry(config: Config, options: { port?: number }) {
         entry: config.entry,
         consumes: hostedLib.entryConsumesHosted(entryPath),
         what: hostedLib.describeHosted(resolved.manifest),
+        serverFeatures: await projectServerFeatureIds(projectDir),
       }),
     };
   };

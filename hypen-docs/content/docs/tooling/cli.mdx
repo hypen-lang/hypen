@@ -201,7 +201,17 @@ For server-based projects (`hypen.json` `entry` is a `.ts`/`.js` script),
 `hypen dev` runs that script with `bun --hot` and passes the port as the
 `PORT` environment variable.
 
-The script builds its own `RemoteServer`, so `hypen.json`'s WASM modules are **not** loaded into it automatically. `hypen dev` resolves them exactly as it does for a component project (source packages built, lock and drift checked, grants and namespaces applied), writes the result to `.hypen/hosted.json` and passes that file's path to the script in **`HYPEN_HOSTED_MANIFEST`**. Add these lines to the script, before `listen()`:
+The script builds its own `RemoteServer`, so `hypen.json`'s WASM modules are **not** loaded into it automatically. `hypen dev` resolves them exactly as it does for a component project (source packages built, lock and drift checked, grants and namespaces applied), writes the result to `.hypen/hosted.json` and passes that file's path to the script in **`HYPEN_HOSTED_MANIFEST`**. Add these lines to the script, before `listen()` (`server` is the script's `RemoteServer`):
+
+```typescript
+import { loadHostedManifest } from "@hypen-space/server";
+
+// Hosted (WASM) modules declared in hypen.json — resolved by `hypen dev`.
+const hosted = loadHostedManifest();
+server.wasmModules(hosted.modules).components(hosted.components);
+```
+
+`loadHostedManifest()` reads the variable (both lists are empty without it). An `@hypen-space/server` from before it needs the long form, which is what the CLI prints for such a project:
 
 ```typescript
 import { readFileSync } from "node:fs";
@@ -214,7 +224,7 @@ const hosted = process.env.HYPEN_HOSTED_MANIFEST
 server.wasmModules(hosted.modules.map((m) => wasmModule(m))).components(hosted.components);
 ```
 
-Each entry of `modules` is the options object of `wasmModule()` (absolute paths, the recorded grants, the package's namespaced names); `components` is what `RemoteServer.components()` takes. Until the script reads the variable, the dev banner says the modules are not loaded and prints the snippet; `hypen add` prints it too. When `hypen.json`'s `wasm` section changes, the manifest is resolved again and — only if that succeeds — the script is restarted with it.
+Each entry of `modules` is the options object of `wasmModule()` (absolute paths, the recorded grants, the package's namespaced names); `components` is what `RemoteServer.components()` takes. Until the script reads the manifest (either form counts), the dev banner says the modules are not loaded and prints the snippet that fits the project's server; `hypen add` prints it too. When `hypen.json`'s `wasm` section changes, the manifest is resolved again and — only if that succeeds — the script is restarted with it.
 
 The variable is set by `hypen dev` only. Outside it (a production start with `bun dist/main.js`) either point `HYPEN_HOSTED_MANIFEST` at a manifest you ship, or load the packages in code with `loadWasmPackage("<package>", { grants })` — see [WASM Modules](/docs/guide/wasm-modules).
 
