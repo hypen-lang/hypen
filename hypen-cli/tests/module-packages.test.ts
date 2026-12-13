@@ -53,6 +53,7 @@ import {
   tarballOf,
   templateRefs,
 } from "../src/build-wasm";
+import { scanTemplateRefs } from "../src/wasm/packages.js";
 import { lockEntryOf } from "../src/wasm/module-package";
 import { build as buildSpa } from "../src/build";
 import { dev } from "../src/dev-bun";
@@ -1218,7 +1219,15 @@ describe.skipIf(skip)("drift: the grant is a recorded decision", () => {
 
   test("templateRefs sees tags, not strings, comments, or the declared name", () => {
     expect([...templateRefs(`module App {\n  // Hidden {}\n  Column {\n    Text("Not {} @{state.Title}")\n    Cart {}\n    Header()\n    Divider\n  }.color(Red)\n}`)].sort()).toEqual(
-      ["Cart", "Column", "Divider", "Header", "Red", "Text"]
+      ["Cart", "Column", "Divider", "Header", "Text"]
+    );
+  });
+
+  test("the fallback scanner over-approximates: a bare argument value counts as a reference", () => {
+    // With no engine parser to ask, `.color(Red)` cannot be told from a tag.
+    // Over-reporting is the safe direction for the --only closure and NOT_EXPORTED.
+    expect([...scanTemplateRefs(`module App {\n  Column {\n    Cart {}\n  }.color(Red)\n}`)].sort()).toEqual(
+      ["Cart", "Column", "Red"]
     );
   });
 
