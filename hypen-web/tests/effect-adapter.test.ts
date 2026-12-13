@@ -1,0 +1,458 @@
+import { describe, expect, test } from "bun:test";
+import { Context, Effect, Layer, Schema, Stream } from "effect";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Hypen, HypenContext, HypenEffectError } from "../packages/effect/src/index";
+import { mount } from "../packages/effect/src/testing";
+import { Engine } from "../packages/server/src/engine";
+import { HypenModuleInstance } from "../packages/core/src/app";
+import { dispatchUIAction } from "../packages/core/src/ui-action";
+import type { Patch } from "../packages/core/src/types";
+
+const Task = Schema.Struct({ id: Schema.String, title: Schema.String, done: Schema.Boolean });
+
+const Message = UiSchema.TaggedEnum({
+  ChangedDraft: { value: Schema.String },
+  ChangedVolume: { value: Schema.FiniteFromString },
+  AddedTask: {},
+  ToggledTask: { id: Schema.String },
+  RequestedSave: {},
+  SucceededSave: { at: Schema.Date },
+  FailedSave: { reason: Schema.String },
+  Ticked: {},
+  Activated: {},
+  Deactivated: {},
+  Exploded: {},
+});
+
+class Api extends Context.Service<Api, { readonly save: (n: number) => Effect.Effect<Date, string> }>()(
+  "test/Api"
+) {}
+
+class Save extends Command.Service<Save>()("test/Save", { args: { count: Schema.Number }, success: Message }) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* Api;
+      return ({ count }) =>
+        api.save(count).pipe(
+          Effect.match({
+            onSuccess: (at) => Message.SucceededSave({ at }),
+            onFailure: (reason) => Message.FailedSave({ reason }),
+          })
+        );
+    })
+  );
+}
+
+const Model = Schema.Struct({
+  draft: Schema.String,
+  volume: Schema.Number,
+  tasks: Schema.Array(Task),
+  saving: Schema.Boolean,
+  savedAt: Schema.NullOr(Schema.Date),
+  error: Schema.NullOr(Schema.String),
+  active: Schema.Boolean,
+  ticks: Schema.Number,
+});
+
+const TodoLogic = Component.define({ name: "Todo", model: Model, message: Message })
+  .logic({
+    init: () => ({
+      draft: "",
+      volume: 0,
+      tasks: [],
+      saving: false,
+      savedAt: null,
+      error: null,
+      active: false,
+      ticks: 0,
+    }),
+    update: {
+      ChangedDraft: ($, { value }) => $.evolve({ draft: value }),
+      ChangedVolume: ($, { value }) => $.evolve({ volume: value }),
+      AddedTask: ($) =>
+        $.evolve({
+          draft: "",
+          tasks: (tasks) => [...tasks, { id: `t${tasks.length + 1}`, title: $.model.draft, done: false }],
+        }),
+      ToggledTask: ($, { id }) =>
+        $.evolve({ tasks: (tasks) => tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)) }),
+      RequestedSave: ($) =>
+        $.evolve({ saving: true, error: null }).run(Save.make({ count: $.model.tasks.length })),
+      SucceededSave: ($, { at }) => $.evolve({ saving: false, savedAt: at }),
+      FailedSave: ($, { reason }) => $.evolve({ saving: false, error: reason }),
+      Ticked: ($) => $.evolve({ ticks: (n) => n + 1 }),
+      Activated: ($) => $.evolve({ active: true }),
+      Deactivated: ($) => $.evolve({ active: false }),
+      Exploded: () => {
+        throw new Error("kaboom");
+      },
+    },
+  })
+  .pipe(Component.provide(Save.layer));
+
+const apiOk = Layer.succeed(Api, {
+  save: () => Effect.sleep("5 millis").pipe(Effect.as(new Date("2026-01-02T03:04:05.000Z"))),
+});
+
+const Todo = Hypen.component(TodoLogic).make({
+  layer: apiOk,
+  lifecycle: { activated: Message.Activated(), deactivated: Message.Deactivated() },
+  bind: { draft: (value) => Message.ChangedDraft({ value: String(value) }) },
+  view: ({ h, state, actions, forEach }) => h`
+    Column {
+      // don't trip on the apostrophe
+      Text("Draft: ${state.draft} (${state.tasks})")
+      Input(placeholder: ${"What's next?"}).value(${state.draft}).onInput(${actions.ChangedDraft})
+      Input(placeholder: "bound").bind(${state.draft})
+      Slider {}.onChange(${actions.ChangedVolume})
+      Button { Text("Add") }.onClick(${actions.AddedTask})
+      ${forEach(state.tasks, "id", (task) => h`
+        Row {
+          Text("${task.title}")
+          Checkbox {}.onChange(${actions.ToggledTask({ id: task.id })})
+        }`)}
+      Button { Text("Save") }.onClick(${actions.RequestedSave})
+      Button { Text("Boom") }.onClick(${actions.Exploded})
+    }`,
+});
+
+const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("@hypen-space/effect", () => {
+  test("the view is rendered with the right binding syntax in each position", () => {
+    expect(Todo.template).toContain('Text("Draft: @{state.draft} (@{state.tasks})")');
+    expect(Todo.template).toContain('Input(placeholder: "What\'s next?").value(@state.draft).onInput(@actions.ChangedDraft)');
+    expect(Todo.template).toContain('ForEach(items: @state.tasks, key: "id") {');
+    expect(Todo.template).toContain('Text("@{item.title}")');
+    expect(Todo.template).toContain(".onChange(@actions.ToggledTask, id: @item.id)");
+  });
+
+  test("only the Messages the view dispatches are exposed as actions", async () => {
+    expect([...Todo.actions].sort()).toEqual(
+      ["AddedTask", "ChangedDraft", "ChangedVolume", "Exploded", "RequestedSave", "ToggledTask"].sort()
+    );
+    const app = await mount(Todo);
+    // A client cannot forge the result of a Command.
+    expect(app.dispatch("SucceededSave", { at: "2020-01-01T00:00:00.000Z" })).rejects.toThrow(
+      /not an action Todo exposes/
+    );
+  });
+
+  test("init fills state, actions decode to Messages and update the Model", async () => {
+    const app = await mount(Todo);
+    expect(app.state()).toMatchObject({ draft: "", tasks: [], saving: false, active: true });
+
+    await app.dispatch("ChangedDraft", { type: "input", timestamp: 1, value: "Milk" });
+    expect(app.state().draft).toBe("Milk");
+    await app.dispatch("AddedTask", { type: "click", timestamp: 2 });
+    expect(app.state()).toMatchObject({ draft: "", tasks: [{ id: "t1", title: "Milk", done: false }] });
+    await app.dispatch("ToggledTask", { id: "t1" });
+    expect((app.state().tasks as Array<{ done: boolean }>)[0]!.done).toBe(true);
+  });
+
+  test("the Message Schema decodes the payload: a Slider's string becomes a number", async () => {
+    const app = await mount(Todo);
+    await app.dispatch("ChangedVolume", { type: "change", value: "73" });
+    expect(app.state().volume).toBe(73);
+  });
+
+  test("a payload that does not decode is a readable error and changes nothing", async () => {
+    const app = await mount(Todo);
+    const error = await app.dispatch("ChangedVolume", { value: "loud" }).then(
+      () => undefined,
+      (e) => e
+    );
+    expect(error).toBeInstanceOf(HypenEffectError);
+    expect(error.code).toBe("EFFECT_PAYLOAD");
+    expect(error.message).toContain('action "ChangedVolume" did not decode');
+    expect(error.message).toContain('received: {"value":"loud"}');
+    expect(app.state().volume).toBe(0);
+    // The component is still alive.
+    await app.dispatch("ChangedVolume", { value: "5" });
+    expect(app.state().volume).toBe(5);
+  });
+
+  test("a Command's result reaches state, encoded to JSON by the Model Schema", async () => {
+    const app = await mount(Todo);
+    await app.dispatch("RequestedSave", {});
+    expect(app.state().saving).toBe(true);
+    await tick();
+    expect(app.state()).toMatchObject({ saving: false, savedAt: "2026-01-02T03:04:05.000Z", error: null });
+  });
+
+  test("a typed failure is a Message, not a crash", async () => {
+    const Failing = Hypen.component(TodoLogic).make({
+      name: "Failing",
+      layer: Layer.succeed(Api, { save: () => Effect.fail("offline") }),
+      actions: ["RequestedSave"],
+    });
+    const app = await mount(Failing);
+    await app.dispatch("RequestedSave");
+    await tick();
+    expect(app.state()).toMatchObject({ saving: false, error: "offline" });
+    expect(app.errors).toEqual([]);
+  });
+
+  test(".bind sends the Message from `bind` instead of writing state", async () => {
+    const app = await mount(Todo);
+    await app.bind("draft", "Eggs");
+    expect(app.state().draft).toBe("Eggs");
+    await app.dispatch("AddedTask");
+    expect((app.state().tasks as Array<{ title: string }>)[0]!.title).toBe("Eggs");
+
+    const error = await app.bind("volume", 3).then(
+      () => undefined,
+      (e) => e
+    );
+    expect(error.code).toBe("EFFECT_BIND");
+    expect(app.state().volume).toBe(0);
+  });
+
+  test("lifecycle Messages follow activation", async () => {
+    const app = await mount(Todo);
+    expect(app.state().active).toBe(true);
+    await app.deactivate();
+    expect(app.state().active).toBe(false);
+    await app.activate();
+    expect(app.state().active).toBe(true);
+  });
+
+  test("an update that throws stops the component, keeps the last Model and says why", async () => {
+    const app = await mount(Todo);
+    await app.dispatch("ChangedDraft", { value: "keep me" });
+    const error = await app.dispatch("Exploded").then(
+      () => undefined,
+      (e) => e
+    );
+    expect(error.code).toBe("EFFECT_CRASH");
+    expect(error.message).toContain("kaboom");
+    expect(app.state().draft).toBe("keep me");
+    const later = await app.dispatch("AddedTask").then(
+      () => undefined,
+      (e) => e
+    );
+    expect(later.message).toContain("stopped earlier");
+  });
+
+  test("Subscriptions run for the life of the instance and stop on destroy", async () => {
+    const ClockMessage = UiSchema.TaggedEnum({ Ticked: {} });
+    const Clock = Component.define({
+      name: "Clock",
+      model: Schema.Struct({ ticks: Schema.Number }),
+      message: ClockMessage,
+    }).logic({
+      init: () => ({ ticks: 0 }),
+      update: { Ticked: ($) => $.evolve({ ticks: (n) => n + 1 }) },
+      subscriptions: () => [
+        Subscription.make("ticks", Stream.tick("5 millis").pipe(Stream.as(ClockMessage.Ticked()))),
+      ],
+    });
+    const app = await mount(Hypen.component(Clock).make({ actions: [] }));
+    await tick(40);
+    const seen = app.state().ticks as number;
+    expect(seen).toBeGreaterThan(1);
+    await app.destroy();
+    await tick(30);
+    const after = app.state().ticks as number;
+    await tick(30);
+    expect(app.state().ticks).toBe(after);
+    expect(app.errors).toEqual([]);
+  });
+
+  test("Commands reach Hypen through HypenContext", async () => {
+    const Msg = UiSchema.TaggedEnum({ RequestedHome: {}, Navigated: { to: Schema.String } });
+    const GoHome = Command.make("GoHome", {}, () =>
+      Effect.gen(function* () {
+        const hypen = yield* HypenContext;
+        hypen.current.emit("navigate", "/home");
+        return Msg.Navigated({ to: "/home" });
+      })
+    );
+    const Nav = Component.define({
+      name: "Nav",
+      model: Schema.Struct({ at: Schema.String }),
+      message: Msg,
+    }).logic({
+      init: () => ({ at: "/" }),
+      update: {
+        RequestedHome: ($) => $.run(GoHome.make()),
+        Navigated: ($, { to }) => $.evolve({ at: to }),
+      },
+    });
+    const app = await mount(
+      Hypen.component(Nav).make({ view: ({ h, actions }) => h`Button {}.onClick(${actions.RequestedHome})` })
+    );
+    const seen: Array<unknown> = [];
+    app.context.on("navigate", (to) => seen.push(to));
+    await app.dispatch("RequestedHome");
+    await tick();
+    expect(seen).toEqual(["/home"]);
+    expect(app.state().at).toBe("/home");
+  });
+
+  test("a Layer that fails to build is a mount error naming the cause", async () => {
+    const Broken = Hypen.component(TodoLogic).make({
+      name: "Broken",
+      layer: Layer.effect(Api, Effect.fail("no database")),
+      actions: [],
+    });
+    const error = await mount(Broken).then(
+      () => undefined,
+      (e) => e
+    );
+    expect(error.code).toBe("EFFECT_MOUNT");
+    expect(error.message).toContain("no database");
+  });
+
+  describe("definition-time checks", () => {
+    const make = (view: string, extra: object = {}) =>
+      Hypen.component(TodoLogic).make({ layer: apiOk, view, ...extra });
+    const problem = (run: () => unknown): HypenEffectError => {
+      try {
+        run();
+      } catch (e) {
+        return e as HypenEffectError;
+      }
+      throw new Error("expected a definition error");
+    };
+
+    test("a string template is checked against Messages and Model, with suggestions", () => {
+      const error = problem(() =>
+        make(`Column {
+          Text("@{state.draf}")
+          Text("@{state.tasks.length > 0 ? state.eror : ''}")
+          Input().value(@state.volum)
+          Button {}.onClick(@actions.AddTask)
+        }`)
+      );
+      expect(error.code).toBe("EFFECT_TEMPLATE");
+      expect(error.message).toContain("4 problems");
+      expect(error.message).toContain('line 2: state.draf — "draf" is not a field of the Model. Did you mean "draft"?');
+      expect(error.message).toContain('"eror" is not a field of the Model. Did you mean "error"?');
+      expect(error.message).toContain('Did you mean "volume"?');
+      expect(error.message).toContain('line 5: @actions.AddTask is not a Message of Todo. Did you mean "AddedTask"?');
+    });
+
+    test("a valid string template passes and exposes what it dispatches", () => {
+      const module = make(`Button { Text("@{state.draft}") }.onClick(@actions.AddedTask) // @actions.Nope`);
+      expect(module.actions).toEqual(["AddedTask"]);
+    });
+
+    test(".bind without a bind entry is refused up front", () => {
+      const error = problem(() => make(`Input().bind(@state.volume)`));
+      expect(error.message).toContain(".bind(@state.volume) would write state directly");
+    });
+
+    test("a literal action argument is encoded by the field's Schema, and checked", () => {
+      const module = Hypen.component(TodoLogic).make({
+        layer: apiOk,
+        view: ({ h, actions }) => h`Button {}.onClick(${actions.SucceededSave({ at: new Date(0) })})`,
+      });
+      expect(module.template).toBe('Button {}.onClick(@actions.SucceededSave, at: "1970-01-01T00:00:00.000Z")');
+      const error = problem(() =>
+        Hypen.component(TodoLogic).make({
+          layer: apiOk,
+          view: ({ h, actions }) => h`Button {}.onClick(${(actions.ToggledTask as any)({ idd: "x" })})`,
+        })
+      );
+      expect(error.message).toContain('"idd" is not a field of ToggledTask. Did you mean "id"?');
+    });
+
+    test("an action inside a string literal is refused", () => {
+      const error = problem(() =>
+        Hypen.component(TodoLogic).make({
+          layer: apiOk,
+          view: ({ h, actions }) => h`Button("${actions.AddedTask}")`,
+        })
+      );
+      expect(error.message).toContain("interpolated inside a string literal");
+    });
+
+    test("neither view nor actions is refused", () => {
+      const error = problem(() => Hypen.component(TodoLogic).make({ layer: apiOk }));
+      expect(error.code).toBe("EFFECT_DEFINITION");
+    });
+  });
+
+  test("the README counter", async () => {
+    const Msg = UiSchema.TaggedEnum({
+      ClickedIncrement: {},
+      ChangedStep: { value: Schema.FiniteFromString },
+    });
+    const CounterLogic = Component.define({
+      name: "Counter",
+      model: Schema.Struct({ count: Schema.Number, step: Schema.Number }),
+      message: Msg,
+    }).logic({
+      init: () => ({ count: 0, step: 1 }),
+      update: {
+        ClickedIncrement: ($) => $.evolve({ count: (n) => n + $.model.step }),
+        ChangedStep: ($, { value }) => $.evolve({ step: value }),
+      },
+    });
+    const Counter = Hypen.component(CounterLogic).make({
+      view: ({ h, state, actions }) => h`
+        Column {
+          Text("Count: ${state.count}")
+          Slider {}.value(${state.step}).onChange(${actions.ChangedStep})
+          Button { Text("+") }.onClick(${actions.ClickedIncrement})
+        }`,
+    });
+    const app = await mount(Counter);
+    await app.dispatch("ChangedStep", { type: "change", value: "5" });
+    await app.dispatch("ClickedIncrement");
+    expect(app.state()).toEqual({ count: 5, step: 5 });
+    expect(Counter.logic).toBe(CounterLogic);
+  });
+
+  test("an action's `animate:` stamp lands on the state write its Message causes", async () => {
+    const handlers = new Map<string, (action: any) => unknown>();
+    const flushes: Array<{ paths: string[]; animation: unknown }> = [];
+    const engine = {
+      setModule() {},
+      registerModule() {},
+      updateStateSparse: (_: unknown, paths: string[], __: unknown, animation: unknown) =>
+        flushes.push({ paths, animation }),
+      onAction: (name: string, handler: (action: any) => unknown) => handlers.set(name, handler),
+    };
+    const instance = new HypenModuleInstance(engine as never, Todo);
+    await instance.waitForReady();
+    await instance.activate();
+    await tick();
+    flushes.length = 0;
+    await handlers.get("__hypen_scoped:todo:ChangedDraft")!({
+      name: "ChangedDraft",
+      payload: { value: "x" },
+      animate: "spring",
+    });
+    await tick();
+    expect(flushes).toEqual([{ paths: ["draft"], animation: "spring" }]);
+    await instance.destroy();
+  });
+
+  test("end to end on the real engine: render, click, patch", async () => {
+    const engine = new Engine();
+    await engine.init();
+    const patches: Array<Patch> = [];
+    engine.setRenderCallback((p) => patches.push(...p));
+    const instance = new HypenModuleInstance(engine as never, Todo, null, undefined, undefined, { primary: true });
+    await instance.waitForReady();
+    await instance.activate();
+    engine.renderSource(Todo.template!);
+
+    const created = (type: string) =>
+      patches.filter((p) => p.type === "create" && p.elementType?.toLowerCase() === type);
+    const input = created("input")[0]!;
+    const add = created("button")[0]!;
+    dispatchUIAction(engine as never, input.id, "ChangedDraft", { type: "input", value: "Bread" });
+    await tick();
+    dispatchUIAction(engine as never, add.id, "AddedTask", { type: "click" });
+    await tick();
+
+    const text = JSON.stringify(patches);
+    expect(text).toContain("Draft: Bread");
+    expect(text).toContain('"Bread"');
+    expect(instance.getState()).toMatchObject({ tasks: [{ id: "t1", title: "Bread", done: false }] });
+    await instance.destroy();
+  });
+});

@@ -216,6 +216,22 @@ export type ErrorHandlerResult =
   | { rethrow: true };      // Re-throw the error
 
 /**
+ * Context passed to an `onBind` handler: the dotted state path the bound
+ * control writes and the value it wrote.
+ */
+export interface BindContext<T> {
+  path: string;
+  value: unknown;
+  state: T;
+  context: GlobalContext;
+}
+
+/**
+ * Intercepts a two-way binding write. `true` claims it (no default write).
+ */
+export type BindHandler<T> = (ctx: BindContext<T>) => boolean | void;
+
+/**
  * Handler called when an error occurs in the module
  */
 export type ErrorHandler<T> = (ctx: ErrorContext<T>) => ErrorHandlerResult | Promise<ErrorHandlerResult>;
@@ -268,6 +284,18 @@ export interface HypenModuleDefinition<T = unknown> {
     onExpire?: ExpireHandler;
     /** Called when any error occurs in the module */
     onError?: ErrorHandler<T>;
+    /**
+     * Intercepts a `.bind(@state.path)` write before it reaches state.
+     * Return `true` to claim the write: the default assignment is skipped
+     * and the handler is responsible for whatever state change follows.
+     * Return nothing to let the write go through as usual.
+     *
+     * For modules whose state is a projection of another store (for
+     * example `@hypen-space/effect`, where an Effect UI Model owns it), so
+     * a two-way binding becomes a message to that store instead of a
+     * direct mutation it would never see.
+     */
+    onBind?: BindHandler<T>;
   };
 }
 
@@ -989,6 +1017,25 @@ export class HypenModuleInstance<T extends object = any> {
       if (this.isDestroyed) return;
       const payload = action.payload as { path?: string; value?: unknown } | null;
       if (!payload?.path) return;
+
+      const onBind = definition.handlers.onBind;
+      if (onBind) {
+        let claimed: boolean | void;
+        try {
+          claimed = onBind({
+            path: payload.path,
+            value: payload.value,
+            state: this.state,
+            context: this.createGlobalContextAPI(),
+          });
+        } catch (e) {
+          const error = e instanceof HypenError ? e : new ActionError("__hypen_bind", e);
+          return this.handleError(error, { actionName: "__hypen_bind" }).then((rethrow) => {
+            if (rethrow) throw error;
+          });
+        }
+        if (claimed === true) return;
+      }
 
       const segments = payload.path.split(".");
       let target: any = this.state;

@@ -9,7 +9,7 @@
     "example-bun"
   ],
   "scripts": {
-    "build": "bun run build:core && bun run build:web && bun run build:server && bun run build:web-engine && bun run build:agent && bun run build:device-web && bun run build:device-fake",
+    "build": "bun run build:core && bun run build:web && bun run build:server && bun run build:web-engine && bun run build:agent && bun run build:device-web && bun run build:device-fake && bun run build:effect",
     "build:core": "cd packages/core && bun run build.ts",
     "build:web": "cd packages/web && bun run build.ts",
     "build:server": "cd packages/server && bun run build.ts",
@@ -18,11 +18,13 @@
     "build:device-fake": "cd packages/device-fake && bun run build.ts",
     "typecheck:device-fake": "cd packages/device-fake && bunx tsc --noEmit",
     "build:web-engine": "cd packages/web-engine && bun run build.ts",
+    "build:effect": "cd packages/effect && bun run build.ts",
+    "typecheck:effect": "cd packages/effect && bun run typecheck",
     "build:wasm": "cd ../hypen-engine-rs && ./build-wasm.sh && cd ../hypen-web && bun run setup:wasm",
     "setup:wasm": "echo 'WASM is now copied by server and web-engine build scripts'",
     "test": "bun test",
     "test:canvas": "bun test tests/canvas-renderer.test.ts",
-    "typecheck": "bun run typecheck:core && bun run typecheck:web && bun run typecheck:server && bun run typecheck:web-engine && bun run typecheck:cf && bun run typecheck:agent && bun run typecheck:device-web && bun run typecheck:device-fake",
+    "typecheck": "bun run typecheck:core && bun run typecheck:web && bun run typecheck:server && bun run typecheck:web-engine && bun run typecheck:cf && bun run typecheck:agent && bun run typecheck:device-web && bun run typecheck:device-fake && bun run typecheck:effect",
     "typecheck:core": "cd packages/core && bunx tsc --noEmit",
     "typecheck:web": "cd packages/web && bunx tsc --noEmit",
     "typecheck:server": "cd packages/server && bunx tsc --noEmit",

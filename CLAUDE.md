@@ -15,7 +15,8 @@ hypen-engine-rs/
 │   ├── packages/core/           # @hypen-space/core - Platform-agnostic runtime (types, app, state, router - NO WASM)
 │   ├── packages/web/            # @hypen-space/web - DOM & Canvas renderers (pure patch consumers)
 │   ├── packages/server/         # @hypen-space/server - Node.js WASM engine, loader, discovery, RemoteServer
-│   └── packages/web-engine/     # @hypen-space/web-engine - Browser WASM engine, Hypen orchestrator
+│   ├── packages/web-engine/     # @hypen-space/web-engine - Browser WASM engine, Hypen orchestrator
+│   └── packages/effect/         # @hypen-space/effect - Hypen as an Effect UI host (effect/ui logic + Hypen template views)
 ├── hypen-cli/                   # @hypen-space/cli - CLI tools (init, dev, build)
 ├── hypen-docs/                  # Fumadocs/Next.js documentation site
 ├── hypen-renderer-android/      # Android/Kotlin native renderer

@@ -100,6 +100,8 @@ export type {
   // Error handling
   ErrorContext,
   ErrorHandler,
+  BindHandler,
+  BindContext,
   ErrorHandlerResult,
   // Data source access in action handlers
   DataSourceAccessor,

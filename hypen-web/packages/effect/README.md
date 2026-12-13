@@ -1,0 +1,177 @@
+# @hypen-space/effect
+
+Hypen as an [Effect UI](https://ui.effect.website/) host.
+
+Effect UI (`effect/ui`, in `effect` 4.2+) splits a component into host-neutral
+**logic** — Schemas for the Model and Messages, pure `init`/`update`, Commands,
+Subscriptions, Layers — and a **view** that a host adds. Its own hosts are the
+DOM, a terminal and React Native. This package adds Hypen: the view is a Hypen
+template, and the result is an ordinary Hypen module, rendered by every Hypen
+renderer (DOM, Canvas, iOS, Android, Remote UI).
+
+```ts
+import { Schema } from "effect"
+import { Component, UiSchema } from "effect/ui"
+import { Hypen } from "@hypen-space/effect"
+
+const Message = UiSchema.TaggedEnum({
+  ClickedIncrement: {},
+  ChangedStep: { value: Schema.FiniteFromString }, // a Slider sends "5"
+})
+
+const CounterLogic = Component.define({
+  name: "Counter",
+  model: Schema.Struct({ count: Schema.Number, step: Schema.Number }),
+  message: Message,
+}).logic({
+  init: () => ({ count: 0, step: 1 }),
+  update: {
+    ClickedIncrement: ($) => $.evolve({ count: (n) => n + $.model.step }),
+    ChangedStep: ($, { value }) => $.evolve({ step: value }),
+  },
+})
+
+export default Hypen.component(CounterLogic).make({
+  view: ({ h, state, actions }) => h`
+    Column {
+      Text("Count: ${state.count}")
+      Slider {}.value(${state.step}).onChange(${actions.ChangedStep})
+      Button { Text("+") }.onClick(${actions.ClickedIncrement})
+    }`,
+})
+```
+
+The default export is a `HypenModuleDefinition`. Hand it to `Hypen`,
+`ManagedRouter`, `RemoteServer` or component discovery like any other module.
+
+## Install
+
+```bash
+bun add @hypen-space/effect effect
+```
+
+Effect UI needs `strict` and `exactOptionalPropertyTypes` in `tsconfig.json`.
+
+## How it runs
+
+Each module instance mounts the logic on the real Effect UI runtime, with a
+host that draws nothing. So Commands, Subscriptions, queries, providers and
+`Component.provide` behave exactly as they do in the browser host.
+
+| Hypen | Effect UI |
+| --- | --- |
+| action `@actions.Tag` + event payload | decoded by the Message Schema, sent to `update` |
+| state `@{state.field}` | the Model, encoded to JSON by the Model Schema |
+| `onCreated` … `onDestroyed` | the mount's Scope: Layers built, fibers interrupted |
+| `onActivated` / `onDeactivated` | optional `lifecycle` Messages |
+| `.bind(@state.field)` | a Message, through `bind` |
+| `context.router`, `context.device`, … | the `HypenContext` service |
+
+The Model is the only source of truth. Hypen state is its projection, written
+field by changed field, so Hypen's path-based reactivity re-renders only what
+depends on it.
+
+## What it catches for you
+
+**At compile time**, in a `view` function:
+
+- `state.titel` — not a field of the Model.
+- `actions.Saved` — not a Message.
+- `actions.RemovedTask({ idd })`, `({ id: 1 })`, `({ id: state.tasks })` — a
+  field that doesn't exist or has the wrong type, as a value or a reference.
+- `forEach(state.tasks, "uuid", …)` — a key the items don't have.
+- a missing `layer` when the component still requires a service, and missing
+  `props` when the component has required ones.
+
+The `h` tag also removes a choice you could get wrong: it writes
+`@{state.x}` inside a string literal and `@state.x` outside one.
+
+**When the module is defined** (at import, before anything renders), for
+templates that are plain strings or `.hypen` files — all problems at once,
+with line numbers and the nearest real name:
+
+```
+Todo: the view has 2 problems
+  - line 2: state.draf — "draf" is not a field of the Model. Did you mean "draft"?
+  - line 5: @actions.AddTask is not a Message of Todo. Did you mean "AddedTask"?
+```
+
+**At run time**, every failure is a `HypenEffectError` with a `code`, raised
+through Hypen's normal error path (`onError`, the `"error"` event; for an
+action it arrives as the `cause` of Hypen's `ActionError`):
+
+| code | when |
+| --- | --- |
+| `EFFECT_PAYLOAD` | an action's payload did not decode to its Message. The Model is untouched. |
+| `EFFECT_BIND` | a `.bind` control changed with no `bind` entry for its path |
+| `EFFECT_MOUNT` | a Layer failed to build |
+| `EFFECT_CRASH` | `update` threw, or a Command died instead of returning a Message. The last Model stays on screen. |
+| `EFFECT_MODEL` | the Model could not be encoded to JSON |
+
+## Payloads
+
+An action's payload is decoded against the fields of the Message it is named
+after, with the Schema's JSON codec. Three ways to line them up:
+
+```ts
+// 1. Name the field as the event names it. Inputs, Selects and Sliders send `value`.
+ChangedTitle: { value: Schema.String }
+
+// 2. Give the fields in the view, as values or references.
+h`Checkbox {}.onChange(${actions.ToggledTask({ id: task.id })})`
+
+// 3. Map the event.
+make({ payload: { PickedFile: (event) => ({ name: event.fileName }) } })
+```
+
+Extra event fields (`type`, `timestamp`) are ignored.
+
+## Which Messages the UI can send
+
+Only the Messages the view dispatches become Hypen actions. A Message that
+only a Command produces (`SucceededSave`) is never registered, so a Remote UI
+client cannot forge it. When the host loads the template itself, pass
+`actions: ["…"]` instead of `view`.
+
+## Reaching Hypen from a Command
+
+```ts
+import { HypenContext } from "@hypen-space/effect"
+
+const GoHome = Command.make("GoHome", {}, () =>
+  Effect.gen(function*() {
+    const hypen = yield* HypenContext
+    hypen.current.router?.push("/")
+    return Message.WentHome()
+  }))
+```
+
+`hypen.current` is the `GlobalContext` of the latest activation or action:
+`router`, `device`, `getModule`, `emit`, `on`.
+
+## Testing
+
+Test the logic with `Story` from `effect/ui/testing` on `module.logic`; no
+Hypen involved. Test the wiring with the harness:
+
+```ts
+import { mount } from "@hypen-space/effect/testing"
+
+const app = await mount(Counter)
+await app.dispatch("ChangedStep", { type: "change", value: "5" })
+await app.dispatch("ClickedIncrement")
+expect(app.state()).toEqual({ count: 5, step: 5 })
+```
+
+## Limits
+
+- The Model must be a `Schema.Struct` and Messages a `UiSchema.TaggedEnum`.
+- State starts empty and is filled when the instance is created, so render
+  after `instance.waitForReady()`.
+- Hypen's state persistence (`.persist(store)`, session restore) is not wired
+  to the Model yet.
+- `.sortable().bind(@state.list)` writes state directly; use
+  `.onSort(${actions.Reordered})` and reorder in `update`.
+- `h.isRunning(Command)` has no template equivalent; keep a `saving` flag in
+  the Model.
+- Effect UI is marked experimental upstream, so its API may move.

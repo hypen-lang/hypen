@@ -1,0 +1,61 @@
+{
+  "name": "@hypen-space/effect",
+  "version": "0.6.7",
+  "description": "Hypen + Effect - typed Model/Message/update modules with Schema-validated actions, Commands, Subscriptions and Layers",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "bun": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "bun": "./src/testing.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "bun run build.ts",
+    "prepublishOnly": "bun run build",
+    "typecheck": "tsc -p ../core/tsconfig.build.json --outDir node_modules/.cache/core-types && tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@hypen-space/core": "^0.6.7"
+  },
+  "peerDependencies": {
+    "effect": "^4.2.1"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "effect": "^4.2.1",
+    "typescript": "^5"
+  },
+  "keywords": [
+    "hypen",
+    "effect",
+    "elm-architecture",
+    "schema",
+    "typed-actions"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "author": "Hypen",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hypen-lang/hypen.git",
+    "directory": "hypen-web/packages/effect"
+  }
+}
