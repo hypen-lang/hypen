@@ -236,6 +236,9 @@ impl Rig {
                 ComponentRegistry::new(),
                 Arc::new(WireTransport(Arc::clone(&wire))),
             )
+            // The rig plays a client that names actions directly (its UI
+            // has nothing to tap), so this server accepts them by name.
+            .allow_any_unbound_client_actions()
             .with_device_server(server),
         );
         let ui = Arc::clone(&wire.ui);
@@ -387,7 +390,8 @@ fn without_a_device_hello_every_call_is_device_disabled() {
 #[test]
 fn a_session_without_a_transport_is_ui_only() {
     // In-process / test form: no connection to carry device traffic.
-    let session = RemoteSession::from_definition(module(), ComponentRegistry::new());
+    let session = RemoteSession::from_definition(module(), ComponentRegistry::new())
+        .allow_any_unbound_client_actions();
     let out = session.handle_message(
         &json!({"type":"hello","device": hello_device(&["core.capabilities","file.pick"])})
             .to_string(),
@@ -942,6 +946,7 @@ fn routed_rig(log: Arc<Mutex<Vec<String>>>) -> Rig {
             ],
             Arc::new(WireTransport(Arc::clone(&wire))),
         )
+        .allow_any_unbound_client_actions()
         .with_device_server(&server()),
     );
     let ui = Arc::clone(&wire.ui);

@@ -46,6 +46,28 @@
 //! }
 //! ```
 //!
+//! # Client actions are untrusted
+//!
+//! Whatever a client puts in a `dispatchAction` message is input from
+//! someone else's device. A session only runs it when it is:
+//!
+//! - a `__hypen_dispatch` envelope (what every Hypen renderer sends for a
+//!   tap, a `.bind` write, a drag) whose node is live, attached and itself
+//!   declares that action — checked by the engine's client entry;
+//! - one of `router.push` / `router.replace` / `router.back` /
+//!   `router.forward` (navigation is bounded by the route table);
+//! - a bare name the server listed with
+//!   [`RemoteSession::allow_unbound_client_actions`] — for an action a
+//!   client sends with no node behind it (a back action, a custom client's
+//!   command). [`RemoteSession::allow_any_unbound_client_actions`] accepts
+//!   every application name, the behaviour before this check existed.
+//!
+//! Anything else — a bare application name that is not listed, a pre-scoped
+//! `__hypen_scoped:…` name, a bare `__hypen_bind` — is logged
+//! (`log::warn!`) and dropped: no handler runs, nothing is sent, the
+//! revision does not move. Server-side callers that are not the rendered UI
+//! use [`RemoteSession::dispatch_external`], which has its own guard.
+//!
 //! # Device capabilities: on by default
 //!
 //! Build the per-connection session with the connection's transport and
@@ -234,11 +256,13 @@
 //! expose it.
 
 mod agent;
+mod client_action;
 mod session;
 pub mod session_manager;
 mod types;
 
 pub use agent::{AgentHandle, OutboundSink, SessionRegistry};
+pub use client_action::{ClientActionRefused, UnboundClientActions};
 pub use session::{ModuleSessionConfig, RemoteSession, SessionConfig};
 pub use session_manager::{PendingSession, SessionInfo, SessionManager, SessionManagerConfig};
 pub use types::*;

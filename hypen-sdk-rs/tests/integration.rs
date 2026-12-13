@@ -742,7 +742,10 @@ fn test_remote_session_dispatches_nested_module_action() {
         components,
         ShellState {},
         vec![ModuleSessionConfig::from_definition(counter)],
-    );
+    )
+    // `bump` is sent by name below (no node declares it in this UI), so the
+    // server lists it; `tests/client_action_admission.rs` covers envelopes.
+    .allow_unbound_client_actions(["bump"]);
 
     // Initial render.
     let _ = session.handle_hello(None);

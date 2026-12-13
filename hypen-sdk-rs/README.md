@@ -167,6 +167,31 @@ async fn ws_handler(ws: WebSocket, session: RemoteSession) {
 }
 ```
 
+### Client actions are untrusted
+
+A `dispatchAction` message comes from someone else's device. A `RemoteSession`
+runs it only when it is
+
+- a `__hypen_dispatch` envelope — what every Hypen renderer sends for a tap, a
+  `.bind` write or a drag — whose node is live, attached and itself declares
+  that action (`.onClick(@actions.save)`, `.bind(@state.name)`); the engine's
+  client entry checks it against the rendered tree;
+- one of `router.push` / `router.replace` / `router.back` / `router.forward`;
+- a bare name the server listed:
+
+```rust
+let session = RemoteSession::connect(def, components, transport)
+    .allow_unbound_client_actions(["back", "refresh"]);
+```
+
+Anything else — an unlisted bare name, a pre-scoped `__hypen_scoped:…` name, a
+bare `__hypen_bind` — is logged with `log::warn!` and dropped: no handler
+runs, nothing is sent, the revision does not move.
+`allow_any_unbound_client_actions()` accepts every bare application name (the
+earlier behaviour — any name exactly one module handles); it still
+refuses `__hypen_*` names outside an envelope. A custom client that used to
+send bare action names must either send envelopes or be listed.
+
 ### WebSocket compression (`permessage-deflate`)
 
 Hypen enables `permessage-deflate` by default across its SDKs, and the patch

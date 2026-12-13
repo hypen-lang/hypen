@@ -374,6 +374,10 @@ fn patches_of(messages: &[String], kind: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The actions these tests send by name, as a client with no node behind
+/// them would; the server lists them (`allow_unbound_client_actions`).
+const CLIENT_ACTIONS: [&str; 3] = ["bump", "pinLight", "toggle"];
+
 fn dispatch(action: &str) -> String {
     json!({ "type": "dispatchAction", "module": "App", "action": action }).to_string()
 }
@@ -382,9 +386,11 @@ fn dispatch(action: &str) -> String {
 fn each_session_forks_the_theme() {
     let theme = make_theme();
     let a =
-        RemoteSession::from_definition(session_def(), ComponentRegistry::new()).with_theme(&theme);
+        RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS).with_theme(&theme);
     let b =
-        RemoteSession::from_definition(session_def(), ComponentRegistry::new()).with_theme(&theme);
+        RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS).with_theme(&theme);
 
     // Published before the first render.
     for session in [&a, &b] {
@@ -423,7 +429,8 @@ fn each_session_forks_the_theme() {
 fn an_in_process_session_flushes_host_side_changes_on_request() {
     let theme = make_theme();
     let session =
-        RemoteSession::from_definition(session_def(), ComponentRegistry::new()).with_theme(&theme);
+        RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS).with_theme(&theme);
     session.handle_hello(None);
     assert!(session.flush_contexts().is_empty());
 
@@ -479,6 +486,7 @@ fn a_connected_session_ships_host_side_changes_through_its_transport() {
     let transport = Arc::new(RecordingTransport::default());
     let session =
         RemoteSession::connect(session_def(), ComponentRegistry::new(), transport.clone())
+            .allow_unbound_client_actions(CLIENT_ACTIONS)
             .with_theme(&theme);
     session.handle_hello(None);
     assert!(transport.0.lock().unwrap().is_empty());
@@ -507,7 +515,8 @@ fn a_connected_session_ships_host_side_changes_through_its_transport() {
 // ---------------------------------------------------------------------------
 
 fn themed_session(theme: &Theme) -> RemoteSession {
-    RemoteSession::from_definition(session_def(), ComponentRegistry::new()).with_theme(theme)
+    RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS).with_theme(theme)
 }
 
 fn hello(color_scheme: Value) -> String {
@@ -671,7 +680,8 @@ fn malformed_early_or_themeless_color_scheme_messages_are_ignored() {
         .is_empty());
 
     // No theme registered: nothing to tell.
-    let plain = RemoteSession::from_definition(session_def(), ComponentRegistry::new());
+    let plain = RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS);
     assert_eq!(plain.handle_message(&hello(json!("dark"))).len(), 2);
     assert!(plain
         .handle_message(&color_scheme(json!("dark")))
@@ -685,6 +695,7 @@ fn a_connected_session_answers_color_scheme_as_a_reply() {
     let transport = Arc::new(RecordingTransport::default());
     let session =
         RemoteSession::connect(session_def(), ComponentRegistry::new(), transport.clone())
+            .allow_unbound_client_actions(CLIENT_ACTIONS)
             .with_theme(&theme);
     session.handle_message(&hello(json!("light")));
 
@@ -747,6 +758,7 @@ fn a_resumed_session_keeps_its_scheme_preference() {
     let pending = manager.resume_session(&info.id).expect("still pending");
     assert_eq!(pending.theme_preference.as_deref(), Some("sepia"));
     let resumed = RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS)
         .with_theme_preference(&theme, pending.theme_preference.as_deref());
     let replies = resumed.handle_message(&hello(json!("dark")));
     let tree = patches_of(&replies, "initialTree");
@@ -767,6 +779,7 @@ fn a_resumed_session_keeps_its_scheme_preference() {
         None
     );
     let odd = RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS)
         .with_theme_preference(&theme, Some("neon"));
     assert_eq!(odd.theme_preference().as_deref(), Some("system"));
 }
@@ -802,7 +815,8 @@ fn suspend_in_and_resume_from_carry_state_and_preference_without_theme_code() {
     // A session without a theme resumes its state and nothing else.
     assert!(resumed.suspend_in(&manager, &info.id, || {}));
     let pending = manager.resume_session(&info.id).expect("still pending");
-    let plain = RemoteSession::from_definition(session_def(), ComponentRegistry::new());
+    let plain = RemoteSession::from_definition(session_def(), ComponentRegistry::new())
+            .allow_unbound_client_actions(CLIENT_ACTIONS);
     plain.resume_from(&pending);
     assert_eq!(plain.theme_preference(), None);
 }

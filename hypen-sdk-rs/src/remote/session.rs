@@ -24,6 +24,9 @@ use crate::module::{ActionHandler, ModuleDefinition};
 use crate::router::HypenRouter;
 use crate::state::State;
 
+use super::client_action::{
+    admit_unbound_client_action, envelope_inner_action, UnboundClientActions, UI_ACTION_ENVELOPE,
+};
 use super::types::{ColorSchemeMessage, RemoteMessage};
 
 /// Configuration for creating a [`RemoteSession`].
@@ -256,6 +259,10 @@ pub struct RemoteSession {
     device_server: Option<Arc<DeviceServer>>,
     /// This connection's device opt-out ([`Self::disable_device`]).
     device_disabled: AtomicBool,
+    /// Bare action names this server accepts from the client with no node
+    /// behind them ([`Self::allow_unbound_client_actions`]). Strict by
+    /// default.
+    unbound_client_actions: UnboundClientActions,
     /// Route pattern → the registered module scope it shows, from the
     /// `Router { Route … }` blocks of the UI (navigation moves device
     /// activation between them).
@@ -732,6 +739,7 @@ impl RemoteSession {
             transport: config.transport,
             device_server: config.device_server,
             device_disabled: AtomicBool::new(false),
+            unbound_client_actions: UnboundClientActions::default(),
             route_scopes,
             screen_scope,
             resume_token: Mutex::new(None),
@@ -969,6 +977,47 @@ impl RemoteSession {
         let _dispatch = DispatchGuard::enter();
         let mut inner = self.inner.lock().unwrap();
         self.contexts.flush_locked(&mut inner, &mut emit);
+    }
+
+    /// Accept these bare action names from the client — names it sends with
+    /// no node behind them, such as a web client's back action or a custom
+    /// client's command. Call it right after construction; calling it again
+    /// adds to the list.
+    ///
+    /// By default a session runs a client's action only when it arrives as
+    /// a `__hypen_dispatch` envelope from a live node that declares it, or
+    /// is one of the four `router.*` actions (see the module docs, "Client
+    /// actions are untrusted"). A `__hypen_*` name is never accepted by
+    /// name, listed or not.
+    pub fn allow_unbound_client_actions<I, N>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = N>,
+        N: Into<String>,
+    {
+        if let UnboundClientActions::Names(list) = &mut self.unbound_client_actions {
+            for name in names {
+                let name = name.into();
+                if !list.contains(&name) {
+                    list.push(name);
+                }
+            }
+        }
+        self
+    }
+
+    /// Accept every bare application action name from the client: any name
+    /// exactly one module handles runs, as it did before client actions
+    /// were authorised. Reserved `__hypen_*` names are still refused outside
+    /// an envelope. Prefer [`allow_unbound_client_actions`](Self::allow_unbound_client_actions)
+    /// with the names you mean.
+    pub fn allow_any_unbound_client_actions(mut self) -> Self {
+        self.unbound_client_actions = UnboundClientActions::Any;
+        self
+    }
+
+    /// The bare client action names this session accepts.
+    pub fn unbound_client_actions(&self) -> &UnboundClientActions {
+        &self.unbound_client_actions
     }
 
     /// Use `server`'s settings (device options and opt-out, resume tokens,
@@ -1757,8 +1806,27 @@ impl RemoteSession {
         payload: Option<&Value>,
         emit: &mut dyn FnMut(&str),
     ) {
-        // Invalid or stale UI ownership is refused before host mutation.
-        let _ = self.run_action(action, payload, false, emit);
+        // Wire input is untrusted: an envelope is authorised by the engine
+        // against the live tree (in `run_action`), anything else against
+        // this server's allowlist. A refusal runs nothing and sends nothing.
+        if action != UI_ACTION_ENVELOPE {
+            if let Err(refused) = admit_unbound_client_action(action, &self.unbound_client_actions)
+            {
+                log::warn!("hypen session {}: {refused}", self.session_id);
+                return;
+            }
+        }
+        if let Err(error) = self.run_action(action, payload, false, emit) {
+            log::warn!(
+                "hypen session {}: client action {:?} refused ({error})",
+                self.session_id,
+                if action == UI_ACTION_ENVELOPE {
+                    envelope_inner_action(payload)
+                } else {
+                    action
+                },
+            );
+        }
     }
 
     /// Dispatch an action on behalf of a caller that is not the rendered UI.
@@ -1872,7 +1940,22 @@ impl RemoteSession {
                     refusal = Some(SdkError::Engine(e));
                     return;
                 }
+            } else if action == UI_ACTION_ENVELOPE {
+                // Wire input: the engine's client entry authorises the
+                // envelope against the live tree (the node must itself
+                // declare the action) before anything runs.
+                match engine.resolve_client_action(action_obj) {
+                    // Resolved = trusted input for the ordinary entry.
+                    Ok(resolved) => {
+                        let _ = engine.dispatch_action(resolved);
+                    }
+                    Err(e) => {
+                        refusal = Some(SdkError::Engine(e));
+                        return;
+                    }
+                }
             } else {
+                // Admitted by name in `handle_action`.
                 let _ = engine.dispatch_action(action_obj);
             }
             push_changed_scopes(engine, &state_arc, &pre);
@@ -2266,6 +2349,12 @@ mod tests {
         }
     }
 
+    /// A session over [`test_config`] whose test plays a client that names
+    /// its actions directly (no node behind them), so the server lists them.
+    fn test_session() -> RemoteSession {
+        RemoteSession::new(test_config()).allow_unbound_client_actions(["increment", "set"])
+    }
+
     #[test]
     fn reserved_pin_survives_remote_typed_roundtrip() {
         use serde::{Deserialize, Serialize};
@@ -2278,15 +2367,45 @@ mod tests {
         let def = Arc::new(
             crate::module::ModuleBuilder::new("Board")
                 .state(Board { count: 0 })
-                .ui("Text(\"@{state.count}\")")
+                .ui(
+                    "Stack { Button { Text(\"@{state.count}\") }.onClick(@actions.increment) }\
+                     .pinboard(group: \"board\")",
+                )
                 .on_action::<()>("increment", |s, _, _| s.count += 1)
                 .build(),
         );
         let session = RemoteSession::from_definition(def, ComponentRegistry::new());
-        session.handle_hello(None);
-        session.handle_message(&json!({"type":"dispatchAction","module":"Board","action":"__hypen_pin","payload":{"path":"__dnd.board.a","x":0.5,"y":0.25,"xKey":"left","yKey":"top"}}).to_string());
-        session
-            .handle_message(r#"{"type":"dispatchAction","module":"Board","action":"increment"}"#);
+        // A reserved write only arrives in an envelope, from the node that
+        // declares it: the pinboard for the pin, the button for its action.
+        let created: Vec<Value> = session
+            .handle_hello(None)
+            .iter()
+            .map(|m| serde_json::from_str::<Value>(m).unwrap())
+            .filter(|m| m["type"] == "initialTree")
+            .flat_map(|m| m["patches"].as_array().cloned().unwrap())
+            .filter(|p| p["type"] == "create")
+            .collect();
+        let node = |element: &str| {
+            created
+                .iter()
+                .find(|p| p["elementType"] == element)
+                .unwrap_or_else(|| panic!("no {element} in {created:?}"))["id"]
+                .clone()
+        };
+        let envelope = |node: Value, action: &str, payload: Value| {
+            json!({"type":"dispatchAction","module":"Board","action":"__hypen_dispatch",
+                   "payload":{"node":node,"action":action,"payload":payload}})
+            .to_string()
+        };
+        let pin = json!({"path":"__dnd.board.a","x":0.5,"y":0.25,"xKey":"left","yKey":"top"});
+        // Outside an envelope the same write is dropped.
+        session.handle_message(
+            &json!({"type":"dispatchAction","module":"Board","action":"__hypen_pin","payload":pin})
+                .to_string(),
+        );
+        assert_eq!(session.get_state(), json!({"count":0}));
+        session.handle_message(&envelope(node("Stack"), "__hypen_pin", pin));
+        session.handle_message(&envelope(node("Button"), "increment", Value::Null));
         assert_eq!(
             session.get_state(),
             json!({"count":1,"__dnd":{"board":{"a":{"left":0.5,"top":0.25}}}})
@@ -2295,7 +2414,7 @@ mod tests {
 
     #[test]
     fn test_session_hello_returns_ack_and_tree() {
-        let session = RemoteSession::new(test_config());
+        let session = test_session();
         let msgs = session.handle_hello(None);
 
         assert_eq!(msgs.len(), 2);
@@ -2306,7 +2425,7 @@ mod tests {
 
     #[test]
     fn test_session_dispatch_action() {
-        let session = RemoteSession::new(test_config());
+        let session = test_session();
         session.set_action_handler(|action, _payload, state| {
             let mut s = state.clone();
             if action == "increment" {
@@ -2331,7 +2450,7 @@ mod tests {
 
     #[test]
     fn test_session_state_subscription() {
-        let session = RemoteSession::new(test_config());
+        let session = test_session();
         session.set_action_handler(|_action, _payload, state| {
             let mut s = state.clone();
             s["count"] = serde_json::json!(42);
@@ -2355,7 +2474,7 @@ mod tests {
 
     #[test]
     fn test_session_hello_via_message() {
-        let session = RemoteSession::new(test_config());
+        let session = test_session();
         let hello_json = r#"{"type":"hello"}"#;
         let msgs = session.handle_message(hello_json);
 
@@ -2406,7 +2525,7 @@ mod tests {
 
     #[test]
     fn test_external_navigate_refused_without_router() {
-        let session = RemoteSession::new(test_config());
+        let session = test_session();
         let _ = session.handle_hello(None);
 
         assert!(session.list_routes().is_empty());
@@ -2521,7 +2640,7 @@ mod tests {
     /// A session whose `increment` action bumps `count`, wrapped in the
     /// `Arc` a host would hold. Hello has NOT run yet.
     fn counting_session() -> Arc<RemoteSession> {
-        let session = RemoteSession::new(test_config());
+        let session = test_session();
         session.set_action_handler(|action, _payload, state| {
             let mut s = state.clone();
             if action == "increment" {
@@ -3383,7 +3502,8 @@ mod tests {
             }),
             action_names: vec!["clear".to_string()],
             ..SessionConfig::default()
-        });
+        })
+        .allow_unbound_client_actions(["clear"]);
         session.set_action_handler(|_action, _payload, state| {
             let mut s = state.clone();
             s["items"] = serde_json::json!([]);
