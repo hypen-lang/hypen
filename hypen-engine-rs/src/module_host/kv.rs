@@ -357,7 +357,11 @@ impl KvBackend {
                                     format!(
                                         "entry `{k}` does not have the shape of storage \
                                          format {}",
-                                        if current { FORMAT } else { FORMAT_WITHOUT_TIMES }
+                                        if current {
+                                            FORMAT
+                                        } else {
+                                            FORMAT_WITHOUT_TIMES
+                                        }
                                     ),
                                 ));
                             }
@@ -743,7 +747,8 @@ mod tests {
             assert!(text.contains("\"AP8H\""), "values are base64: {text}");
             assert!(!text.contains("cloud"), "cloud is not persisted: {text}");
             // Dropping flushes whatever is still pending.
-            kv.set(&local("m"), raw("late"), vec![9], QUOTA, NOW).unwrap();
+            kv.set(&local("m"), raw("late"), vec![9], QUOTA, NOW)
+                .unwrap();
         }
         let kv = KvBackend::file_backed(path).unwrap();
         assert_eq!(
@@ -832,9 +837,16 @@ mod tests {
         let p = local("m");
 
         let mut kv = KvBackend::file_backed(path.clone()).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), v2, "loading does not write");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            v2,
+            "loading does not write"
+        );
         let entry = kv.get(&p, &raw("k")).unwrap();
-        assert_eq!((entry.value.as_slice(), entry.modified_ms), (&[0, 255, 7][..], 0));
+        assert_eq!(
+            (entry.value.as_slice(), entry.modified_ms),
+            (&[0, 255, 7][..], 0)
+        );
 
         kv.set(&p, raw("k"), vec![9], QUOTA, 5_000).unwrap();
         kv.flush().unwrap();
@@ -844,7 +856,10 @@ mod tests {
         let reloaded = KvBackend::file_backed(path.clone()).unwrap();
         assert_eq!(reloaded.get(&p, &raw("k")).unwrap().modified_ms, 5_000);
         let untouched = reloaded.get(&p, &raw("old")).unwrap();
-        assert_eq!((untouched.value.as_slice(), untouched.modified_ms), (&[1][..], 0));
+        assert_eq!(
+            (untouched.value.as_slice(), untouched.modified_ms),
+            (&[1][..], 0)
+        );
         let app = PartitionId::new(StorageScope::App, &ModuleName::new("x"));
         assert_eq!(reloaded.get(&app, &raw("s")).unwrap().value, vec![7]);
 
@@ -892,8 +907,15 @@ mod tests {
             };
             assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{name}");
             let text = err.to_string();
-            assert!(text.contains(name) && text.contains(expect), "{name}: {text}");
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), body, "{name} untouched");
+            assert!(
+                text.contains(name) && text.contains(expect),
+                "{name}: {text}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                body,
+                "{name} untouched"
+            );
         }
     }
 

@@ -93,10 +93,7 @@ fn run_runtime(wasm: &str, stdin: &str) -> (String, String, i32) {
 
 #[test]
 fn runtime_drives_counter_module_via_repl() {
-    let (stdout, _stderr, code) = run_runtime(
-        COUNTER,
-        "increment\nincrement\nincrement\nsync\n",
-    );
+    let (stdout, _stderr, code) = run_runtime(COUNTER, "increment\nincrement\nincrement\nsync\n");
     assert_eq!(code, 0, "runtime should exit cleanly");
     assert!(stdout.contains(r#"ready: {"count":0}"#));
     assert!(stdout.contains(r#"state: {"count":1}"#));
@@ -158,7 +155,11 @@ fn runtime_hosts_a_module_that_does_real_http_via_wasi_http() {
     );
     let (stdout, _stderr, code) = run_runtime(FETCHER, &stdin);
     assert_eq!(code, 0);
-    assert_eq!(SERVER_HITS.load(Ordering::SeqCst), 1, "server saw the request");
+    assert_eq!(
+        SERVER_HITS.load(Ordering::SeqCst),
+        1,
+        "server saw the request"
+    );
     assert!(
         stdout.contains("hello-from-runtime"),
         "expected fetched body in state. stdout was:\n{stdout}"
@@ -229,11 +230,7 @@ impl Drop for Server {
 
 /// Tiny blocking HTTP client built on the stdlib so the test stays dep-free.
 /// Adequate for hitting our own runtime over loopback.
-fn http_request(
-    method: &str,
-    url: &str,
-    body: Option<&str>,
-) -> Result<(u16, String), String> {
+fn http_request(method: &str, url: &str, body: Option<&str>) -> Result<(u16, String), String> {
     let parsed: url_lite::Parsed = url_lite::parse(url)?;
     let mut stream = std::net::TcpStream::connect((parsed.host.as_str(), parsed.port))
         .map_err(|e| format!("connect: {e}"))?;
@@ -342,7 +339,10 @@ fn server_unknown_action_returns_error_in_envelope() {
     assert_eq!(status, 404);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["error"]["code"], "action_not_found");
-    assert!(v["error"]["message"].as_str().unwrap().contains("nonexistent"));
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("nonexistent"));
     assert_eq!(v["state"]["count"], 0);
 }
 
@@ -351,8 +351,14 @@ fn server_index_returns_html_client() {
     let s = Server::start(COUNTER);
     let (status, body) = http_request("GET", &s.url("/"), None).unwrap();
     assert_eq!(status, 200);
-    assert!(body.contains("<!doctype html>"), "expected html. got: {body}");
-    assert!(body.contains("dispatch"), "client should reference dispatch action");
+    assert!(
+        body.contains("<!doctype html>"),
+        "expected html. got: {body}"
+    );
+    assert!(
+        body.contains("dispatch"),
+        "client should reference dispatch action"
+    );
 }
 
 #[test]
@@ -583,10 +589,18 @@ fn actions_flag_overrides_discovery() {
         .unwrap();
     drop(child.stdin.take());
     let mut stdout = String::new();
-    child.stdout.as_mut().unwrap().read_to_string(&mut stdout).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
     let _ = child.wait();
 
-    assert!(stdout.contains(r#"state: {"count":1}"#), "increment should route. stdout: {stdout}");
+    assert!(
+        stdout.contains(r#"state: {"count":1}"#),
+        "increment should route. stdout: {stdout}"
+    );
     assert!(
         stdout.contains("No handler registered for action: sync"),
         "overridden-out `sync` should be unrouted. stdout: {stdout}"
@@ -625,18 +639,27 @@ fn ui_renders_declarative_template_against_wasm_module() {
         .unwrap();
     drop(child.stdin.take());
     let mut stdout = String::new();
-    child.stdout.as_mut().unwrap().read_to_string(&mut stdout).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
     let _ = child.wait();
 
     // Initial render: the declarative Text bound to @{state.count} shows the
     // wasm module's initial count, and a Button + Column are created.
-    assert!(stdout.contains("ui: "), "should print the initial UI tree. stdout:\n{stdout}");
+    assert!(
+        stdout.contains("ui: "),
+        "should print the initial UI tree. stdout:\n{stdout}"
+    );
     assert!(
         stdout.contains("Count: 0"),
         "initial render binds @{{state.count}} to wasm state. stdout:\n{stdout}"
     );
     assert!(
-        stdout.contains("\"elementType\": \"Button\"") || stdout.contains("\"elementType\":\"Button\""),
+        stdout.contains("\"elementType\": \"Button\"")
+            || stdout.contains("\"elementType\":\"Button\""),
         "declarative Button should render. stdout:\n{stdout}"
     );
 
@@ -711,17 +734,28 @@ fn serve_ui_exposes_initial_tree_and_dispatch_delta() {
         body.contains("\"Count: 0\"") || body.contains("Count: 0"),
         "initial tree binds @{{state.count}} = 0. body: {body}"
     );
-    assert!(body.contains("Button"), "tree includes the declarative Button");
+    assert!(
+        body.contains("Button"),
+        "tree includes the declarative Button"
+    );
 
     // POST /dispatch returns the *delta* (a minimal SetProp), not the whole
     // tree — that's what the DOM client applies incrementally.
-    let (status, body) =
-        http_request("POST", &s.url("/dispatch"), Some(r#"{"action":"increment"}"#)).unwrap();
+    let (status, body) = http_request(
+        "POST",
+        &s.url("/dispatch"),
+        Some(r#"{"action":"increment"}"#),
+    )
+    .unwrap();
     assert_eq!(status, 200);
     let resp: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(resp["state"]["count"], 1);
     let delta = resp["patches"].as_array().expect("patches delta");
-    assert_eq!(delta.len(), 1, "one SetProp, not a re-create. delta: {delta:?}");
+    assert_eq!(
+        delta.len(),
+        1,
+        "one SetProp, not a re-create. delta: {delta:?}"
+    );
     assert_eq!(delta[0]["type"], "setProp");
     assert_eq!(delta[0]["value"], "Count: 1");
 }
@@ -824,12 +858,27 @@ fn app_composes_a_nested_module_with_its_own_scope() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn hypen-runtime --app");
-    child.stdin.as_mut().unwrap().write_all(b"increment\n").unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"increment\n")
+        .unwrap();
     drop(child.stdin.take());
     let mut stdout = String::new();
-    child.stdout.as_mut().unwrap().read_to_string(&mut stdout).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
     let mut stderr = String::new();
-    child.stderr.as_mut().unwrap().read_to_string(&mut stderr).unwrap();
+    child
+        .stderr
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
     let _ = child.wait();
 
     assert!(stderr.contains("loaded 2 instance(s)"), "stderr: {stderr}");
@@ -881,7 +930,12 @@ fn qualified_actions_route_to_their_own_module_scope() {
         .unwrap();
     drop(child.stdin.take());
     let mut stdout = String::new();
-    child.stdout.as_mut().unwrap().read_to_string(&mut stdout).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
     let _ = child.wait();
 
     // The nested Counter's bound Text advanced through 1 → 2 (two dispatches),
@@ -924,12 +978,27 @@ fn app_renders_a_stateless_component_with_no_wasm() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn hypen-runtime --app");
-    child.stdin.as_mut().unwrap().write_all(b"increment\n").unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"increment\n")
+        .unwrap();
     drop(child.stdin.take());
     let mut stdout = String::new();
-    child.stdout.as_mut().unwrap().read_to_string(&mut stdout).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
     let mut stderr = String::new();
-    child.stderr.as_mut().unwrap().read_to_string(&mut stderr).unwrap();
+    child
+        .stderr
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
     let _ = child.wait();
 
     // One stateful module (Shell) → one instance + one stateless component (Banner).
@@ -967,8 +1036,14 @@ fn serve_app_state_reports_all_scopes() {
 
     // The app fixture composes an `App` entry + a nested `Counter`.
     let states = v["states"].as_object().expect("states map");
-    assert!(states.contains_key("app"), "entry scope present. body: {body}");
-    assert!(states.contains_key("counter"), "sibling scope present. body: {body}");
+    assert!(
+        states.contains_key("app"),
+        "entry scope present. body: {body}"
+    );
+    assert!(
+        states.contains_key("counter"),
+        "sibling scope present. body: {body}"
+    );
     assert_eq!(states["counter"]["count"], 0);
     // Back-compat: `state` still carries the entry scope.
     assert_eq!(v["scope"], "app");
@@ -1106,23 +1181,36 @@ fn delay_effect_reschedules_the_then_action() {
     let s = Server::start(EFFECTS);
 
     // `debounce` schedules `tick` in 120ms; the immediate response is unchanged.
-    let (status, body) =
-        http_request("POST", &s.url("/dispatch"), Some(r#"{"action":"debounce"}"#)).unwrap();
+    let (status, body) = http_request(
+        "POST",
+        &s.url("/dispatch"),
+        Some(r#"{"action":"debounce"}"#),
+    )
+    .unwrap();
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["state"]["count"], 0, "delay must not fire synchronously. body: {body}");
+    assert_eq!(
+        v["state"]["count"], 0,
+        "delay must not fire synchronously. body: {body}"
+    );
 
     // Before the timer fires, state is still 0.
     std::thread::sleep(std::time::Duration::from_millis(40));
     let (_, body) = http_request("GET", &s.url("/state"), None).unwrap();
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["state"]["count"], 0, "should not have fired yet. body: {body}");
+    assert_eq!(
+        v["state"]["count"], 0,
+        "should not have fired yet. body: {body}"
+    );
 
     // After the delay elapses, the host re-dispatched `tick` → count == 1.
     std::thread::sleep(std::time::Duration::from_millis(250));
     let (_, body) = http_request("GET", &s.url("/state"), None).unwrap();
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["state"]["count"], 1, "delayed tick should have fired. body: {body}");
+    assert_eq!(
+        v["state"]["count"], 1,
+        "delayed tick should have fired. body: {body}"
+    );
 }
 
 // ── --app manifest-driven capabilities (real ACLs from app.json) ────────────
@@ -1187,8 +1275,12 @@ fn serve_app_grants_manifest_scoped_read_and_subscribe() {
     }
 
     // Cross-module READ: Mirror:pull snapshots counter.count into `seen`.
-    let (status, body) =
-        http_request("POST", &s.url("/dispatch"), Some(r#"{"action":"Mirror:pull"}"#)).unwrap();
+    let (status, body) = http_request(
+        "POST",
+        &s.url("/dispatch"),
+        Some(r#"{"action":"Mirror:pull"}"#),
+    )
+    .unwrap();
     assert_eq!(status, 200);
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(
@@ -1202,8 +1294,12 @@ fn serve_app_grants_manifest_scoped_read_and_subscribe() {
 
     // Cross-module SUBSCRIBE: Mirror:watch observes counter.count; a further
     // increment auto-re-dispatches Mirror's `pull`.
-    let (status, body) =
-        http_request("POST", &s.url("/dispatch"), Some(r#"{"action":"Mirror:watch"}"#)).unwrap();
+    let (status, body) = http_request(
+        "POST",
+        &s.url("/dispatch"),
+        Some(r#"{"action":"Mirror:watch"}"#),
+    )
+    .unwrap();
     assert_eq!(status, 200, "watch dispatch failed: {body}");
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert!(
@@ -1233,8 +1329,12 @@ fn serve_app_grants_manifest_scoped_read_and_subscribe() {
 fn serve_app_denies_cross_module_read_without_grant() {
     let s = start_serve_app_with(APP_ACL_DENIED_MANIFEST);
 
-    let (status, body) =
-        http_request("POST", &s.url("/dispatch"), Some(r#"{"action":"Mirror:pull"}"#)).unwrap();
+    let (status, body) = http_request(
+        "POST",
+        &s.url("/dispatch"),
+        Some(r#"{"action":"Mirror:pull"}"#),
+    )
+    .unwrap();
     // A module failure is a 500 with a structured error; the envelope still
     // carries every scope's state.
     assert_eq!(status, 500);
@@ -1295,7 +1395,13 @@ fn serve_app_runs_a_namespaced_package_through_its_aliases() {
     scopes.sort_unstable();
     assert_eq!(
         scopes,
-        ["acme__counter", "acme__mirror", "acme__mirror__a", "app", "counter"],
+        [
+            "acme__counter",
+            "acme__mirror",
+            "acme__mirror__a",
+            "app",
+            "counter"
+        ],
         "{body}"
     );
 
@@ -1319,7 +1425,10 @@ fn serve_app_runs_a_namespaced_package_through_its_aliases() {
     // SUBSCRIBE: both Mirror instances watch "counter".count and re-pull.
     let v = dispatch_ok(&s, "Acme__Mirror:bump");
     assert_eq!(v["states"]["acme__counter"]["count"], 3, "{v}");
-    assert_eq!(v["states"]["counter"]["count"], 1, "the app's own counter is untouched: {v}");
+    assert_eq!(
+        v["states"]["counter"]["count"], 1,
+        "the app's own counter is untouched: {v}"
+    );
     assert_eq!(v["states"]["acme__mirror"]["seen"], 3, "{v}");
     assert_eq!(v["states"]["acme__mirror__a"]["seen"], 3, "{v}");
 
@@ -1339,7 +1448,11 @@ fn serve_app_runs_a_namespaced_package_through_its_aliases() {
     // included.
     let (status, body) = http_request("GET", &s.url("/patches"), None).unwrap();
     assert_eq!(status, 200);
-    for (text, times) in [("Own count: 2", 1), ("Acme count: 4", 1), ("Mirror seen: 4", 2)] {
+    for (text, times) in [
+        ("Own count: 2", 1),
+        ("Acme count: 4", 1),
+        ("Mirror seen: 4", 2),
+    ] {
         assert_eq!(body.matches(text).count(), times, "`{text}` in {body}");
     }
 
@@ -1669,7 +1782,8 @@ fn ui_hot_reload_pushes_rerender_over_sse() {
     // Open the SSE stream on a raw socket — `http_request` reads to EOF, which
     // never returns for a long-lived event stream.
     let mut sse = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
-    sse.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    sse.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
     let handshake = format!(
         "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: keep-alive\r\n\r\n",
         server.port
@@ -1692,7 +1806,10 @@ fn ui_hot_reload_pushes_rerender_over_sse() {
             panic!("no SSE handshake. got: {acc}");
         }
     }
-    assert!(acc.contains("text/event-stream"), "SSE content-type. got: {acc}");
+    assert!(
+        acc.contains("text/event-stream"),
+        "SSE content-type. got: {acc}"
+    );
 
     // Edit app.hypen: add a static Text; the watcher (200ms debounce) re-renders
     // and broadcasts the reconcile delta to our SSE socket.
@@ -1768,11 +1885,24 @@ fn app_mixes_v01_and_v02_modules_in_one_boot() {
         .unwrap();
     drop(child.stdin.take());
     let mut stdout = String::new();
-    child.stdout.as_mut().unwrap().read_to_string(&mut stdout).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
     let mut stderr = String::new();
-    child.stderr.as_mut().unwrap().read_to_string(&mut stderr).unwrap();
+    child
+        .stderr
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
     let code = child.wait().unwrap().code().unwrap_or(-1);
-    assert_eq!(code, 0, "mixed-ABI app should boot + exit cleanly. stderr:\n{stderr}");
+    assert_eq!(
+        code, 0,
+        "mixed-ABI app should boot + exit cleanly. stderr:\n{stderr}"
+    );
 
     // The async module advanced 1 → 2, each dispatch suspending on its
     // awaited storage set + read-back before the delta re-rendered its Text.
@@ -1855,8 +1985,14 @@ fn ui_hot_reload_mints_new_usage_scope_live() {
     // Booted with the base scope only — no seeded__a yet.
     let (_, body) = http_request("GET", &s.url("/state"), None).unwrap();
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert!(v["states"].get("seeded").is_some(), "base scope booted: {body}");
-    assert!(v["states"].get("seeded__a").is_none(), "no synthetic yet: {body}");
+    assert!(
+        v["states"].get("seeded").is_some(),
+        "base scope booted: {body}"
+    );
+    assert!(
+        v["states"].get("seeded__a").is_none(),
+        "no synthetic yet: {body}"
+    );
 
     // Live edit: add a second usage with a DISTINCT config. Pre-fix, this
     // fell back to the base scope until restart.
@@ -1920,9 +2056,17 @@ fn app_manifest_http_false_denies_egress_at_boot() {
         .expect("spawn hypen-runtime --app");
     drop(child.stdin.take());
     let mut stderr = String::new();
-    child.stderr.as_mut().unwrap().read_to_string(&mut stderr).unwrap();
+    child
+        .stderr
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
     let code = child.wait().unwrap().code().unwrap_or(-1);
-    assert_ne!(code, 0, "boot must fail when an http importer is denied egress");
+    assert_ne!(
+        code, 0,
+        "boot must fail when an http importer is denied egress"
+    );
     assert!(
         stderr.contains("instantiate") && stderr.to_lowercase().contains("http"),
         "failure names the module + missing import. stderr:\n{stderr}"
@@ -1943,7 +2087,7 @@ fn data_dir_persists_state_across_runtime_restarts() {
         let port = free_port();
         let child = Command::new(runtime_path())
             .arg(COUNTER)
-        .args(grants_for(COUNTER))
+            .args(grants_for(COUNTER))
             .arg("--serve")
             .arg(port.to_string())
             .arg("--data-dir")
@@ -1973,9 +2117,12 @@ fn data_dir_persists_state_across_runtime_restarts() {
     {
         let s = start(data.path());
         for _ in 0..2 {
-            let (status, _) =
-                http_request("POST", &s.url("/dispatch"), Some(r#"{"action":"increment"}"#))
-                    .unwrap();
+            let (status, _) = http_request(
+                "POST",
+                &s.url("/dispatch"),
+                Some(r#"{"action":"increment"}"#),
+            )
+            .unwrap();
             assert_eq!(status, 200);
         }
         let (_, body) = http_request("GET", &s.url("/state"), None).unwrap();
@@ -1987,5 +2134,8 @@ fn data_dir_persists_state_across_runtime_restarts() {
     let s = start(data.path());
     let (_, body) = http_request("GET", &s.url("/state"), None).unwrap();
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["state"]["count"], 2, "state survived the restart. body: {body}");
+    assert_eq!(
+        v["state"]["count"], 2,
+        "state survived the restart. body: {body}"
+    );
 }

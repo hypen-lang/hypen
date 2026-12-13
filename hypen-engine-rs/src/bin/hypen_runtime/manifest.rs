@@ -110,7 +110,11 @@ impl Capabilities {
             name: scope.to_string(),
             storage: self.storage.clone(),
             reads: self.reads.iter().map(|s| s.as_str().to_string()).collect(),
-            dispatches: self.dispatches.iter().map(|s| s.as_str().to_string()).collect(),
+            dispatches: self
+                .dispatches
+                .iter()
+                .map(|s| s.as_str().to_string())
+                .collect(),
             http: self.http,
             http_hosts: self.http_hosts.clone(),
             aliases: self
@@ -135,7 +139,11 @@ pub enum ManifestProblem {
     #[error("{0}")]
     Name(#[from] NameError),
     #[error("duplicate module: `{name}` and `{other}` share the scope `{scope}` (scopes are case-insensitive)")]
-    Duplicate { name: String, other: String, scope: String },
+    Duplicate {
+        name: String,
+        other: String,
+        scope: String,
+    },
     #[error("the manifest lists no modules")]
     NoModules,
     #[error("entry module `{0}` is not in `modules`")]
@@ -147,7 +155,11 @@ pub enum ManifestProblem {
         source: std::io::Error,
     },
     #[error("`{given}` resolves to {}, outside the manifest directory {}", resolved.display(), root.display())]
-    PathEscapes { given: String, resolved: PathBuf, root: PathBuf },
+    PathEscapes {
+        given: String,
+        resolved: PathBuf,
+        root: PathBuf,
+    },
     #[error("`{given}` is not a file")]
     NotAFile { given: String },
     #[error("unknown storage scope `{0}` (expected local, app, or cloud)")]
@@ -204,8 +216,11 @@ impl AppManifest {
     /// Validate manifest JSON that was read from `path` (paths in it are
     /// resolved against `path`'s directory).
     pub fn parse(path: &Path, source: &str) -> Result<Self, RuntimeError> {
-        let raw: RawManifest = serde_json::from_str(source)
-            .map_err(|source| RuntimeError::ManifestSyntax { path: path.to_path_buf(), source })?;
+        let raw: RawManifest =
+            serde_json::from_str(source).map_err(|source| RuntimeError::ManifestSyntax {
+                path: path.to_path_buf(),
+                source,
+            })?;
         let invalid = |field: String, problem: ManifestProblem| RuntimeError::Manifest {
             path: path.to_path_buf(),
             field,
@@ -266,7 +281,9 @@ impl AppManifest {
                     if grants_something {
                         return Err(invalid(
                             format!("modules[{i}]"),
-                            ManifestProblem::StatelessGrant { module: name.to_string() },
+                            ManifestProblem::StatelessGrant {
+                                module: name.to_string(),
+                            },
                         ));
                     }
                     ModuleKind::Stateless
@@ -279,7 +296,10 @@ impl AppManifest {
             .iter()
             .position(|m| m.name.as_str() == raw.entry)
             .ok_or_else(|| {
-                invalid("entry".into(), ManifestProblem::EntryNotListed(raw.entry.clone()))
+                invalid(
+                    "entry".into(),
+                    ManifestProblem::EntryNotListed(raw.entry.clone()),
+                )
             })?;
 
         Ok(AppManifest { entry, modules })
@@ -306,7 +326,10 @@ impl AppManifest {
 /// symlinks are judged by where they actually lead.
 fn confine(root: &Path, given: &str) -> Result<PathBuf, ManifestProblem> {
     let resolved = std::fs::canonicalize(root.join(given)).map_err(|source| {
-        ManifestProblem::PathUnresolvable { given: given.to_string(), source }
+        ManifestProblem::PathUnresolvable {
+            given: given.to_string(),
+            source,
+        }
     })?;
     if !resolved.starts_with(root) {
         return Err(ManifestProblem::PathEscapes {
@@ -316,7 +339,9 @@ fn confine(root: &Path, given: &str) -> Result<PathBuf, ManifestProblem> {
         });
     }
     if !resolved.is_file() {
-        return Err(ManifestProblem::NotAFile { given: given.to_string() });
+        return Err(ManifestProblem::NotAFile {
+            given: given.to_string(),
+        });
     }
     Ok(resolved)
 }
@@ -326,7 +351,10 @@ fn capabilities(
     index: usize,
     stateful_scopes: &[ScopeName],
 ) -> Result<Capabilities, (String, ManifestProblem)> {
-    let mut caps = Capabilities { http: m.http.unwrap_or(false), ..Capabilities::default() };
+    let mut caps = Capabilities {
+        http: m.http.unwrap_or(false),
+        ..Capabilities::default()
+    };
 
     for (j, s) in m.storage.iter().flatten().enumerate() {
         let scope = match s.to_lowercase().as_str() {
@@ -351,7 +379,12 @@ fn capabilities(
         let alias = ScopeName::new(name).map_err(|e| (field.clone(), e.into()))?;
         let scope = ScopeName::new(target).map_err(|e| (field.clone(), e.into()))?;
         if !stateful_scopes.contains(&scope) {
-            return Err((field, ManifestProblem::UnknownTarget { target: target.clone() }));
+            return Err((
+                field,
+                ManifestProblem::UnknownTarget {
+                    target: target.clone(),
+                },
+            ));
         }
         match caps.aliases.iter().find(|(known, _)| *known == alias) {
             Some((_, other)) if *other != scope => {
@@ -383,15 +416,18 @@ fn capabilities(
         Ok(out)
     };
     for (j, pattern) in m.http_hosts.iter().flatten().enumerate() {
-        let pattern: HostPattern = pattern
-            .parse()
-            .map_err(|e: InvalidHostPattern| (format!("modules[{index}].httpHosts[{j}]"), e.into()))?;
+        let pattern: HostPattern = pattern.parse().map_err(|e: InvalidHostPattern| {
+            (format!("modules[{index}].httpHosts[{j}]"), e.into())
+        })?;
         if !caps.http_hosts.contains(&pattern) {
             caps.http_hosts.push(pattern);
         }
     }
     if !caps.http_hosts.is_empty() && !caps.http {
-        return Err((format!("modules[{index}].httpHosts"), ManifestProblem::HostsWithoutHttp));
+        return Err((
+            format!("modules[{index}].httpHosts"),
+            ManifestProblem::HostsWithoutHttp,
+        ));
     }
 
     caps.reads = targets(&m.reads, "reads")?;
@@ -443,8 +479,16 @@ mod tests {
         };
         let root = std::fs::canonicalize(dir.path()).unwrap();
         assert_eq!(*wasm, root.join("a.wasm"), "paths are canonical");
-        assert_eq!(capabilities.storage, vec![StorageScope::Cloud], "case-insensitive, deduped");
-        assert_eq!(capabilities.reads[0].as_str(), "counter", "targets are lowercased scopes");
+        assert_eq!(
+            capabilities.storage,
+            vec![StorageScope::Cloud],
+            "case-insensitive, deduped"
+        );
+        assert_eq!(
+            capabilities.reads[0].as_str(),
+            "counter",
+            "targets are lowercased scopes"
+        );
         assert!(capabilities.http);
 
         let host = capabilities.to_manifest("app__a");
@@ -458,7 +502,10 @@ mod tests {
             panic!("Counter is stateful");
         };
         assert_eq!(*capabilities, Capabilities::default());
-        assert!(matches!(m.module("Banner").unwrap().kind, ModuleKind::Stateless));
+        assert!(matches!(
+            m.module("Banner").unwrap().kind,
+            ModuleKind::Stateless
+        ));
         assert!(!m.module("Banner").unwrap().is_stateful());
     }
 
@@ -485,7 +532,10 @@ mod tests {
                 { "name": "APP", "ui": "counter.hypen" } ] }"#,
         );
         assert_eq!(field, "modules[1].name");
-        assert!(matches!(p, ManifestProblem::Duplicate { ref scope, .. } if scope == "app"), "{p}");
+        assert!(
+            matches!(p, ManifestProblem::Duplicate { ref scope, .. } if scope == "app"),
+            "{p}"
+        );
     }
 
     #[test]
@@ -563,7 +613,10 @@ mod tests {
         );
         assert_eq!(field, "modules[0].ui");
         assert!(
-            matches!(p, ManifestProblem::PathEscapes { .. } | ManifestProblem::PathUnresolvable { .. }),
+            matches!(
+                p,
+                ManifestProblem::PathEscapes { .. } | ManifestProblem::PathUnresolvable { .. }
+            ),
             "{p}"
         );
     }
@@ -623,7 +676,10 @@ mod tests {
         let host = capabilities.to_manifest("app");
         // The host keeps the module's own names; the alias travels beside them.
         assert_eq!(host.reads, vec!["cart"]);
-        assert_eq!(host.aliases.iter().collect::<Vec<_>>(), [("cart", "acme__cart")]);
+        assert_eq!(
+            host.aliases.iter().collect::<Vec<_>>(),
+            [("cart", "acme__cart")]
+        );
 
         // The alias target must be a stateful module of the manifest.
         let (field, p) = problem(
@@ -675,11 +731,24 @@ mod tests {
                  "http": true, "httpHosts": ["API.example.com", "*.example.com:8443", "api.example.com"] } ] }"#,
         )
         .expect("valid manifest");
-        let ModuleKind::Stateful { capabilities, .. } = &m.entry().kind else { panic!("stateful") };
-        let hosts: Vec<String> = capabilities.http_hosts.iter().map(ToString::to_string).collect();
-        assert_eq!(hosts, ["api.example.com", "*.example.com:8443"], "canonical, deduped");
+        let ModuleKind::Stateful { capabilities, .. } = &m.entry().kind else {
+            panic!("stateful")
+        };
+        let hosts: Vec<String> = capabilities
+            .http_hosts
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            hosts,
+            ["api.example.com", "*.example.com:8443"],
+            "canonical, deduped"
+        );
         let host = capabilities.to_manifest("app");
-        assert_eq!(host.http_grant(), HttpGrant::Hosts(capabilities.http_hosts.clone()));
+        assert_eq!(
+            host.http_grant(),
+            HttpGrant::Hosts(capabilities.http_hosts.clone())
+        );
 
         let (field, p) = problem(
             &dir,

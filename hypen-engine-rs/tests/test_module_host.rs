@@ -40,7 +40,12 @@ fn reducer_loop_runs_end_to_end() {
 
     for expected in 1..=3 {
         let out: ReducerOutput = host
-            .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+            .dispatch(
+                id,
+                &state,
+                HostAction::new("increment", b"{}".to_vec()),
+                &[],
+            )
             .unwrap();
         state = out.state.expect("increment returns new state");
         assert_eq!(count(&state), expected);
@@ -62,7 +67,12 @@ fn storage_persists_across_instances() {
     let mut state = host.init(id1, b"{}").unwrap();
     for _ in 0..2 {
         state = host
-            .dispatch(id1, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+            .dispatch(
+                id1,
+                &state,
+                HostAction::new("increment", b"{}".to_vec()),
+                &[],
+            )
             .unwrap()
             .state
             .unwrap();
@@ -84,7 +94,12 @@ fn cloud_sync_uses_compare_and_set() {
     let id = host.instantiate("counter").unwrap();
     let mut state = host.init(id, b"{}").unwrap();
     state = host
-        .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("increment", b"{}".to_vec()),
+            &[],
+        )
         .unwrap()
         .state
         .unwrap();
@@ -193,7 +208,11 @@ fn ui_action_drives_wasm_module_and_rerenders() {
         .unwrap()
         .register("counter", COUNTER, ModuleManifest::all("counter"))
         .unwrap();
-    let id = engine.module_host_mut().unwrap().instantiate("counter").unwrap();
+    let id = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("counter")
+        .unwrap();
     let init_bytes = engine.module_host_mut().unwrap().init(id, b"{}").unwrap();
     let init_state: serde_json::Value = serde_json::from_slice(&init_bytes).unwrap();
 
@@ -293,12 +312,22 @@ fn engine_with_counter_and_mirror() -> Engine {
         .register("mirror", MIRROR, mirror_manifest)
         .unwrap();
 
-    let cid = engine.module_host_mut().unwrap().instantiate("counter").unwrap();
+    let cid = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("counter")
+        .unwrap();
     let cstate: serde_json::Value =
-        serde_json::from_slice(&engine.module_host_mut().unwrap().init(cid, b"{}").unwrap()).unwrap();
-    let mid = engine.module_host_mut().unwrap().instantiate("mirror").unwrap();
+        serde_json::from_slice(&engine.module_host_mut().unwrap().init(cid, b"{}").unwrap())
+            .unwrap();
+    let mid = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("mirror")
+        .unwrap();
     let mstate: serde_json::Value =
-        serde_json::from_slice(&engine.module_host_mut().unwrap().init(mid, b"{}").unwrap()).unwrap();
+        serde_json::from_slice(&engine.module_host_mut().unwrap().init(mid, b"{}").unwrap())
+            .unwrap();
 
     engine
         .register_module_instance(
@@ -364,7 +393,8 @@ fn cross_module_subscribe_fires_on_sibling_change() {
     // mirror "watch" subscribes to counter.count (on-change = "pull").
     engine.dispatch_action(Action::new("watch")).unwrap();
     assert_eq!(
-        engine.get_module_state("mirror").unwrap()["seen"], 0,
+        engine.get_module_state("mirror").unwrap()["seen"],
+        0,
         "subscription must not fire on the dispatch that registered it"
     );
 
@@ -372,7 +402,8 @@ fn cross_module_subscribe_fires_on_sibling_change() {
     // reads the fresh count into `seen`.
     engine.dispatch_action(Action::new("increment")).unwrap();
     assert_eq!(
-        engine.get_module_state("mirror").unwrap()["seen"], 1,
+        engine.get_module_state("mirror").unwrap()["seen"],
+        1,
         "sibling change should re-dispatch the subscribed on-change action"
     );
     engine.dispatch_action(Action::new("increment")).unwrap();
@@ -392,7 +423,8 @@ fn on_activated_subscribe_tracks_sibling_without_watch() {
     // subscription. No "watch" dispatch involved.
     engine.activate_module("mirror").unwrap();
     assert_eq!(
-        engine.get_module_state("mirror").unwrap()["seen"], 0,
+        engine.get_module_state("mirror").unwrap()["seen"],
+        0,
         "activation alone must not change seen (subscription hasn't fired yet)"
     );
 
@@ -400,7 +432,8 @@ fn on_activated_subscribe_tracks_sibling_without_watch() {
     // pulls the fresh count into `seen`, no polling and no explicit watch.
     engine.dispatch_action(Action::new("increment")).unwrap();
     assert_eq!(
-        engine.get_module_state("mirror").unwrap()["seen"], 1,
+        engine.get_module_state("mirror").unwrap()["seen"],
+        1,
         "on_activated subscription should track the counter without an explicit watch"
     );
     engine.dispatch_action(Action::new("increment")).unwrap();
@@ -418,7 +451,11 @@ fn subscriptions_are_dropped_on_rewire() {
 
     // Re-wire mirror to a fresh instance (as hot reload does). Its old
     // subscription is cleared; it hasn't re-subscribed.
-    let new_mid = engine.module_host_mut().unwrap().instantiate("mirror").unwrap();
+    let new_mid = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("mirror")
+        .unwrap();
     engine
         .rewire_module_instance(
             "mirror",
@@ -431,7 +468,8 @@ fn subscriptions_are_dropped_on_rewire() {
     // A further counter change no longer fires the dropped subscription.
     engine.dispatch_action(Action::new("increment")).unwrap();
     assert_eq!(
-        engine.get_module_state("mirror").unwrap()["seen"], 1,
+        engine.get_module_state("mirror").unwrap()["seen"],
+        1,
         "a rewired subscriber's old subscription must not fire"
     );
 }
@@ -462,12 +500,22 @@ fn cross_module_read_denied_without_grant() {
         .register("mirror", MIRROR, ungranted)
         .unwrap();
 
-    let cid = engine.module_host_mut().unwrap().instantiate("counter").unwrap();
+    let cid = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("counter")
+        .unwrap();
     let cstate: serde_json::Value =
-        serde_json::from_slice(&engine.module_host_mut().unwrap().init(cid, b"{}").unwrap()).unwrap();
-    let mid = engine.module_host_mut().unwrap().instantiate("mirror").unwrap();
+        serde_json::from_slice(&engine.module_host_mut().unwrap().init(cid, b"{}").unwrap())
+            .unwrap();
+    let mid = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("mirror")
+        .unwrap();
     let mstate: serde_json::Value =
-        serde_json::from_slice(&engine.module_host_mut().unwrap().init(mid, b"{}").unwrap()).unwrap();
+        serde_json::from_slice(&engine.module_host_mut().unwrap().init(mid, b"{}").unwrap())
+            .unwrap();
     engine
         .register_module_instance(
             "counter",
@@ -546,9 +594,14 @@ fn module_uses_wasi_http_for_real_http_round_trip() {
         .unwrap()
         .register("fetcher", FETCHER, ModuleManifest::all("fetcher"))
         .unwrap();
-    let id = engine.module_host_mut().unwrap().instantiate("fetcher").unwrap();
+    let id = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("fetcher")
+        .unwrap();
     let init_state: serde_json::Value =
-        serde_json::from_slice(&engine.module_host_mut().unwrap().init(id, b"{}").unwrap()).unwrap();
+        serde_json::from_slice(&engine.module_host_mut().unwrap().init(id, b"{}").unwrap())
+            .unwrap();
     engine
         .register_module_instance(
             "fetcher",
@@ -564,7 +617,11 @@ fn module_uses_wasi_http_for_real_http_round_trip() {
         .dispatch_action(Action::new("fetch").with_payload(serde_json::json!({ "url": url })))
         .unwrap();
 
-    assert_eq!(SERVER_HITS.load(Ordering::SeqCst), 1, "server saw the request");
+    assert_eq!(
+        SERVER_HITS.load(Ordering::SeqCst),
+        1,
+        "server saw the request"
+    );
     let state = engine.get_module_state("fetcher").unwrap();
     assert_eq!(state["received"]["status"], 200);
     assert_eq!(state["received"]["body"], r#"{"greeting":"hello"}"#);
@@ -583,12 +640,18 @@ fn limits_do_not_hurt_a_well_behaved_dispatch() {
         ..Default::default()
     })
     .unwrap();
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
     host.init(id, b"{}").unwrap();
 
     let out = host
-        .dispatch(id, b"{\"count\":0}", HostAction::new("noop", b"{}".to_vec()), &[])
+        .dispatch(
+            id,
+            b"{\"count\":0}",
+            HostAction::new("noop", b"{}".to_vec()),
+            &[],
+        )
         .expect("a fast, small dispatch must succeed under limits");
     assert!(out.state.is_some());
 }
@@ -603,14 +666,18 @@ fn runaway_dispatch_is_killed_by_the_timeout() {
         ..Default::default()
     })
     .unwrap();
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
 
     let start = Instant::now();
     let res = host.dispatch(id, b"{}", HostAction::new("hang", b"{}".to_vec()), &[]);
     let elapsed = start.elapsed();
 
-    assert!(res.is_err(), "an infinite loop must be trapped, got {res:?}");
+    assert!(
+        res.is_err(),
+        "an infinite loop must be trapped, got {res:?}"
+    );
     // Trapped promptly — bounded by the deadline, not left to run forever.
     assert!(
         elapsed < Duration::from_secs(3),
@@ -628,11 +695,15 @@ fn oversized_allocation_is_denied_by_the_memory_cap() {
         ..Default::default()
     })
     .unwrap();
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
 
     let res = host.dispatch(id, b"{}", HostAction::new("oom", b"{}".to_vec()), &[]);
-    assert!(res.is_err(), "runaway allocation must be denied, got {res:?}");
+    assert!(
+        res.is_err(),
+        "runaway allocation must be denied, got {res:?}"
+    );
 }
 
 // ── wasi:http egress gate (manifest capability) ──────────────────────────────
@@ -690,7 +761,12 @@ fn storage_survives_host_via_file() {
         let mut state = host.init(id, b"{}").unwrap();
         for _ in 0..2 {
             state = host
-                .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+                .dispatch(
+                    id,
+                    &state,
+                    HostAction::new("increment", b"{}".to_vec()),
+                    &[],
+                )
                 .unwrap()
                 .state
                 .unwrap();
@@ -722,7 +798,12 @@ fn interpreter_strategy_runs_the_reducer_loop() {
     let mut state = host.init(id, b"{}").unwrap();
     for expected in 1..=3 {
         state = host
-            .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+            .dispatch(
+                id,
+                &state,
+                HostAction::new("increment", b"{}".to_vec()),
+                &[],
+            )
             .unwrap()
             .state
             .unwrap();
@@ -745,8 +826,14 @@ fn interpreter_strategy_enforces_the_timeout() {
     let state = host.init(id, b"{}").unwrap();
     let started = Instant::now();
     let res = host.dispatch(id, &state, HostAction::new("hang", b"{}".to_vec()), &[]);
-    assert!(res.is_err(), "an infinite loop must be trapped, got {res:?}");
-    assert!(started.elapsed() < Duration::from_secs(5), "killed promptly");
+    assert!(
+        res.is_err(),
+        "an infinite loop must be trapped, got {res:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "killed promptly"
+    );
 }
 
 // ── sandbox hardening: deadline covers host calls ───────────────────────────
@@ -770,7 +857,8 @@ fn deadline_host(max_call: Duration) -> WasmtimeHost {
 #[test]
 fn dispatch_blocked_in_a_host_call_is_cancelled_at_the_deadline() {
     let mut host = deadline_host(Duration::from_millis(300));
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
     let state = host.init(id, b"{}").unwrap();
 
@@ -779,9 +867,18 @@ fn dispatch_blocked_in_a_host_call_is_cancelled_at_the_deadline() {
         .dispatch(id, &state, HostAction::new("block", Vec::new()), &[])
         .unwrap_err();
     let elapsed = started.elapsed();
-    assert!(elapsed >= Duration::from_millis(300), "ran its budget: {elapsed:?}");
-    assert!(elapsed < DEADLINE_SLACK, "cancelled at the deadline, took {elapsed:?}");
-    assert!(matches!(err, HostError::Trap(_)), "timeout surfaces as a trap: {err}");
+    assert!(
+        elapsed >= Duration::from_millis(300),
+        "ran its budget: {elapsed:?}"
+    );
+    assert!(
+        elapsed < DEADLINE_SLACK,
+        "cancelled at the deadline, took {elapsed:?}"
+    );
+    assert!(
+        matches!(err, HostError::Trap(_)),
+        "timeout surfaces as a trap: {err}"
+    );
     assert!(format!("{err}").contains("wall-clock budget"), "{err}");
 
     // The store is gone: every later call reports a dead instance rather
@@ -789,7 +886,10 @@ fn dispatch_blocked_in_a_host_call_is_cancelled_at_the_deadline() {
     let again = host.dispatch(id, &state, HostAction::new("noop", Vec::new()), &[]);
     assert!(matches!(again, Err(HostError::DeadInstance)), "{again:?}");
     assert!(matches!(host.actions(id), Err(HostError::DeadInstance)));
-    assert!(matches!(host.on_destroyed(id, &state), Err(HostError::DeadInstance)));
+    assert!(matches!(
+        host.on_destroyed(id, &state),
+        Err(HostError::DeadInstance)
+    ));
     // Destroying a dead instance releases its slot.
     host.destroy(id).unwrap();
     assert!(matches!(host.destroy(id), Err(HostError::DeadInstance)));
@@ -806,13 +906,17 @@ fn dispatch_blocked_in_a_host_call_is_cancelled_at_the_deadline() {
 #[test]
 fn init_blocked_in_a_host_call_is_cancelled_at_the_deadline() {
     let mut host = deadline_host(Duration::from_millis(300));
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
 
     let started = Instant::now();
     let err = host.init(id, b"block").unwrap_err();
     let elapsed = started.elapsed();
-    assert!(elapsed < DEADLINE_SLACK, "cancelled at the deadline, took {elapsed:?}");
+    assert!(
+        elapsed < DEADLINE_SLACK,
+        "cancelled at the deadline, took {elapsed:?}"
+    );
     assert!(matches!(err, HostError::Trap(_)), "{err}");
     assert!(matches!(host.init(id, b"{}"), Err(HostError::DeadInstance)));
 }
@@ -825,7 +929,8 @@ fn interpreter_strategy_cancels_a_blocked_host_call() {
         ..ModuleLimits::default()
     };
     let mut host = WasmtimeHost::with_options(limits, ExecStrategy::Interpreter).unwrap();
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
     let started = Instant::now();
     let res = host.dispatch(id, b"{}", HostAction::new("block", Vec::new()), &[]);
@@ -860,11 +965,22 @@ fn http_request_to_a_silent_server_is_cancelled_at_the_deadline() {
 
     let payload = format!("{{\"url\":\"http://127.0.0.1:{port}/\"}}");
     let started = Instant::now();
-    let res = host.dispatch(id, &state, HostAction::new("fetch", payload.into_bytes()), &[]);
+    let res = host.dispatch(
+        id,
+        &state,
+        HostAction::new("fetch", payload.into_bytes()),
+        &[],
+    );
     let elapsed = started.elapsed();
     assert!(matches!(res, Err(HostError::Trap(_))), "{res:?}");
-    assert!(elapsed >= Duration::from_millis(500), "ran its budget: {elapsed:?}");
-    assert!(elapsed < DEADLINE_SLACK, "cancelled at the deadline, took {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_millis(500),
+        "ran its budget: {elapsed:?}"
+    );
+    assert!(
+        elapsed < DEADLINE_SLACK,
+        "cancelled at the deadline, took {elapsed:?}"
+    );
     assert!(matches!(host.actions(id), Err(HostError::DeadInstance)));
 }
 
@@ -876,7 +992,8 @@ fn a_trapped_instance_is_dead() {
         ..ModuleLimits::default()
     })
     .unwrap();
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
     let res = host.dispatch(id, b"{}", HostAction::new("oom", Vec::new()), &[]);
     assert!(matches!(res, Err(HostError::Trap(_))), "{res:?}");
@@ -889,9 +1006,15 @@ fn a_trapped_instance_is_dead() {
 #[test]
 fn a_module_error_leaves_the_instance_alive() {
     let mut host = WasmtimeHost::new().unwrap();
-    host.register("m", LIMITS, ModuleManifest::all("m")).unwrap();
+    host.register("m", LIMITS, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
-    let res = host.dispatch(id, b"{}", HostAction::new("no-such-action", Vec::new()), &[]);
+    let res = host.dispatch(
+        id,
+        b"{}",
+        HostAction::new("no-such-action", Vec::new()),
+        &[],
+    );
     assert!(matches!(res, Err(HostError::ModuleError(_))), "{res:?}");
     host.dispatch(id, b"{}", HostAction::new("noop", Vec::new()), &[])
         .unwrap();
@@ -906,14 +1029,23 @@ fn probe(fields: &[&str]) -> Vec<u8> {
 }
 
 /// Run a probe action and return the text the fixture reports as its state.
-fn probe_call(host: &mut dyn ModuleHost, id: ModuleInstanceId, action: &str, fields: &[&str]) -> String {
+fn probe_call(
+    host: &mut dyn ModuleHost,
+    id: ModuleInstanceId,
+    action: &str,
+    fields: &[&str],
+) -> String {
     let out = host
         .dispatch(id, b"{}", HostAction::new(action, probe(fields)), &[])
         .unwrap_or_else(|e| panic!("{action} {fields:?}: {e}"));
     String::from_utf8(out.state.expect("probe replies via state")).unwrap()
 }
 
-fn probe_instance(host: &mut dyn ModuleHost, name: &str, manifest: ModuleManifest) -> ModuleInstanceId {
+fn probe_instance(
+    host: &mut dyn ModuleHost,
+    name: &str,
+    manifest: ModuleManifest,
+) -> ModuleInstanceId {
     host.register(name, LIMITS, manifest).unwrap();
     let id = host.instantiate(name).unwrap();
     host.init(id, b"{}").unwrap();
@@ -928,17 +1060,45 @@ fn local_storage_is_private_to_each_module() {
     let a = probe_instance(&mut host, "a", ModuleManifest::all("a"));
     let b = probe_instance(&mut host, "b", ModuleManifest::all("b"));
 
-    assert_eq!(probe_call(&mut host, a, "kv-set", &["local", "prefs", "token", "secret-a"]), "ok");
-    assert_eq!(probe_call(&mut host, b, "kv-get", &["local", "prefs", "token"]), "none");
+    assert_eq!(
+        probe_call(
+            &mut host,
+            a,
+            "kv-set",
+            &["local", "prefs", "token", "secret-a"]
+        ),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, b, "kv-get", &["local", "prefs", "token"]),
+        "none"
+    );
 
-    assert_eq!(probe_call(&mut host, b, "kv-set", &["local", "prefs", "token", "secret-b"]), "ok");
-    assert_eq!(probe_call(&mut host, a, "kv-get", &["local", "prefs", "token"]), "some:secret-a");
-    assert_eq!(probe_call(&mut host, b, "kv-get", &["local", "prefs", "token"]), "some:secret-b");
+    assert_eq!(
+        probe_call(
+            &mut host,
+            b,
+            "kv-set",
+            &["local", "prefs", "token", "secret-b"]
+        ),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, a, "kv-get", &["local", "prefs", "token"]),
+        "some:secret-a"
+    );
+    assert_eq!(
+        probe_call(&mut host, b, "kv-get", &["local", "prefs", "token"]),
+        "some:secret-b"
+    );
 
     // A second instance of module A shares A's partition (storage is per
     // module, not per instance).
     let a2 = host.instantiate("a").unwrap();
-    assert_eq!(probe_call(&mut host, a2, "kv-get", &["local", "prefs", "token"]), "some:secret-a");
+    assert_eq!(
+        probe_call(&mut host, a2, "kv-get", &["local", "prefs", "token"]),
+        "some:secret-a"
+    );
 }
 
 /// A module can't forge another module's partition through its own
@@ -948,7 +1108,10 @@ fn local_storage_cannot_be_escaped_through_namespace_or_key() {
     let mut host = WasmtimeHost::new().unwrap();
     let victim = probe_instance(&mut host, "victim", ModuleManifest::all("victim"));
     let evil = probe_instance(&mut host, "evil", ModuleManifest::all("evil"));
-    assert_eq!(probe_call(&mut host, victim, "kv-set", &["local", "ns", "k", "v"]), "ok");
+    assert_eq!(
+        probe_call(&mut host, victim, "kv-set", &["local", "ns", "k", "v"]),
+        "ok"
+    );
 
     for (ns, key) in [
         ("victim/ns", "k"),
@@ -958,7 +1121,11 @@ fn local_storage_cannot_be_escaped_through_namespace_or_key() {
         ("Local/Persistent/ns", "k"),
         ("2:ns", "k"),
     ] {
-        assert_eq!(probe_call(&mut host, evil, "kv-get", &["local", ns, key]), "none", "{ns:?} {key:?}");
+        assert_eq!(
+            probe_call(&mut host, evil, "kv-get", &["local", ns, key]),
+            "none",
+            "{ns:?} {key:?}"
+        );
     }
 }
 
@@ -969,15 +1136,36 @@ fn namespace_and_key_do_not_collide() {
     let mut host = WasmtimeHost::new().unwrap();
     let m = probe_instance(&mut host, "m", ModuleManifest::all("m"));
 
-    assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "a/b", "c", "first"]), "ok");
-    assert_eq!(probe_call(&mut host, m, "kv-get", &["local", "a", "b/c"]), "none");
-    assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "a", "b/c", "second"]), "ok");
-    assert_eq!(probe_call(&mut host, m, "kv-get", &["local", "a/b", "c"]), "some:first");
-    assert_eq!(probe_call(&mut host, m, "kv-get", &["local", "a", "b/c"]), "some:second");
+    assert_eq!(
+        probe_call(&mut host, m, "kv-set", &["local", "a/b", "c", "first"]),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-get", &["local", "a", "b/c"]),
+        "none"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-set", &["local", "a", "b/c", "second"]),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-get", &["local", "a/b", "c"]),
+        "some:first"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-get", &["local", "a", "b/c"]),
+        "some:second"
+    );
 
     // Same for an empty namespace vs. a key that looks like "ns + key".
-    assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "", "xy", "third"]), "ok");
-    assert_eq!(probe_call(&mut host, m, "kv-get", &["local", "x", "y"]), "none");
+    assert_eq!(
+        probe_call(&mut host, m, "kv-set", &["local", "", "xy", "third"]),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-get", &["local", "x", "y"]),
+        "none"
+    );
 }
 
 /// `app` storage is the deliberately shared scope: modules holding the grant
@@ -989,11 +1177,23 @@ fn app_storage_is_shared_only_between_granted_modules() {
     let a = probe_instance(&mut host, "a", ModuleManifest::all("a"));
     let b = probe_instance(&mut host, "b", ModuleManifest::all("b"));
 
-    assert_eq!(probe_call(&mut host, a, "kv-set", &["app", "shared", "theme", "dark"]), "ok");
-    assert_eq!(probe_call(&mut host, b, "kv-get", &["app", "shared", "theme"]), "some:dark");
+    assert_eq!(
+        probe_call(&mut host, a, "kv-set", &["app", "shared", "theme", "dark"]),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, b, "kv-get", &["app", "shared", "theme"]),
+        "some:dark"
+    );
     // The app entry is not visible through `local`, for either module.
-    assert_eq!(probe_call(&mut host, a, "kv-get", &["local", "shared", "theme"]), "none");
-    assert_eq!(probe_call(&mut host, b, "kv-get", &["local", "shared", "theme"]), "none");
+    assert_eq!(
+        probe_call(&mut host, a, "kv-get", &["local", "shared", "theme"]),
+        "none"
+    );
+    assert_eq!(
+        probe_call(&mut host, b, "kv-get", &["local", "shared", "theme"]),
+        "none"
+    );
 
     // No `app` grant → the fixture's `hypen:storage/app` import is unlinked.
     let ungranted = ModuleManifest {
@@ -1003,7 +1203,10 @@ fn app_storage_is_shared_only_between_granted_modules() {
     host.register("c", LIMITS, ungranted).unwrap();
     let err = host.instantiate("c").unwrap_err();
     assert!(matches!(err, HostError::Instantiate(_)), "{err}");
-    assert!(format!("{err}").contains("hypen:storage/app"), "names the import: {err}");
+    assert!(
+        format!("{err}").contains("hypen:storage/app"),
+        "names the import: {err}"
+    );
 }
 
 /// Writes are bounded: a value over `max_storage_value_bytes`, or a write
@@ -1021,21 +1224,45 @@ fn storage_writes_are_bounded_by_quota() {
     let b = probe_instance(&mut host, "b", ModuleManifest::all("b"));
 
     // Per-value cap.
-    assert_eq!(probe_call(&mut host, a, "kv-fill", &["local", "n", "big", "1001"]), "quota-exceeded:1");
-    assert_eq!(probe_call(&mut host, a, "kv-get", &["local", "n", "big"]), "none");
+    assert_eq!(
+        probe_call(&mut host, a, "kv-fill", &["local", "n", "big", "1001"]),
+        "quota-exceeded:1"
+    );
+    assert_eq!(
+        probe_call(&mut host, a, "kv-get", &["local", "n", "big"]),
+        "none"
+    );
 
     // Per-scope budget: two 1000-byte values fit, the third does not.
-    assert_eq!(probe_call(&mut host, a, "kv-fill", &["local", "n", "k1", "1000"]), "ok");
-    assert_eq!(probe_call(&mut host, a, "kv-fill", &["local", "n", "k2", "1000"]), "ok");
+    assert_eq!(
+        probe_call(&mut host, a, "kv-fill", &["local", "n", "k1", "1000"]),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, a, "kv-fill", &["local", "n", "k2", "1000"]),
+        "ok"
+    );
     let refused = probe_call(&mut host, a, "kv-fill", &["local", "n", "k3", "1000"]);
     assert!(refused.starts_with("quota-exceeded:"), "{refused}");
-    assert_eq!(probe_call(&mut host, a, "kv-get", &["local", "n", "k3"]), "none");
+    assert_eq!(
+        probe_call(&mut host, a, "kv-get", &["local", "n", "k3"]),
+        "none"
+    );
     // Overwriting an existing entry in place stays within budget.
-    assert_eq!(probe_call(&mut host, a, "kv-fill", &["local", "n", "k1", "900"]), "ok");
+    assert_eq!(
+        probe_call(&mut host, a, "kv-fill", &["local", "n", "k1", "900"]),
+        "ok"
+    );
 
     // Module B has its own local budget; the shared `app` scope has its own.
-    assert_eq!(probe_call(&mut host, b, "kv-fill", &["local", "n", "k1", "1000"]), "ok");
-    assert_eq!(probe_call(&mut host, a, "kv-fill", &["app", "n", "k1", "1000"]), "ok");
+    assert_eq!(
+        probe_call(&mut host, b, "kv-fill", &["local", "n", "k1", "1000"]),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, a, "kv-fill", &["app", "n", "k1", "1000"]),
+        "ok"
+    );
 }
 
 /// With the default limits a 1 MiB value is the largest that fits.
@@ -1043,8 +1270,14 @@ fn storage_writes_are_bounded_by_quota() {
 fn default_quota_caps_values_at_one_mebibyte() {
     let mut host = WasmtimeHost::new().unwrap();
     let m = probe_instance(&mut host, "m", ModuleManifest::all("m"));
-    assert_eq!(probe_call(&mut host, m, "kv-fill", &["local", "n", "k", "1048576"]), "ok");
-    assert_eq!(probe_call(&mut host, m, "kv-fill", &["local", "n", "k2", "1048577"]), "quota-exceeded:1");
+    assert_eq!(
+        probe_call(&mut host, m, "kv-fill", &["local", "n", "k", "1048576"]),
+        "ok"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-fill", &["local", "n", "k2", "1048577"]),
+        "quota-exceeded:1"
+    );
 }
 
 /// Storage hits disk once per module call (not once per write), in a format
@@ -1057,8 +1290,14 @@ fn storage_file_is_flushed_per_call_and_old_formats_are_refused() {
         let mut host = WasmtimeHost::new().unwrap();
         host.set_storage_path(&file).unwrap();
         let m = probe_instance(&mut host, "m", ModuleManifest::all("m"));
-        assert!(!file.exists(), "nothing written before a module call stores something");
-        assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "hello"]), "ok");
+        assert!(
+            !file.exists(),
+            "nothing written before a module call stores something"
+        );
+        assert_eq!(
+            probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "hello"]),
+            "ok"
+        );
         let text = std::fs::read_to_string(&file).unwrap();
         // "hello" base64-encoded, under the owning module's partition.
         assert!(text.contains("aGVsbG8="), "{text}");
@@ -1068,9 +1307,15 @@ fn storage_file_is_flushed_per_call_and_old_formats_are_refused() {
         let mut host = WasmtimeHost::new().unwrap();
         host.set_storage_path(&file).unwrap();
         let m = probe_instance(&mut host, "m", ModuleManifest::all("m"));
-        assert_eq!(probe_call(&mut host, m, "kv-get", &["local", "ns", "k"]), "some:hello");
+        assert_eq!(
+            probe_call(&mut host, m, "kv-get", &["local", "ns", "k"]),
+            "some:hello"
+        );
         let other = probe_instance(&mut host, "other", ModuleManifest::all("other"));
-        assert_eq!(probe_call(&mut host, other, "kv-get", &["local", "ns", "k"]), "none");
+        assert_eq!(
+            probe_call(&mut host, other, "kv-get", &["local", "ns", "k"]),
+            "none"
+        );
     }
 
     let old = dir.path().join("old.json");
@@ -1079,7 +1324,11 @@ fn storage_file_is_flushed_per_call_and_old_formats_are_refused() {
     let mut host = WasmtimeHost::new().unwrap();
     let err = host.set_storage_path(&old).unwrap_err();
     assert!(format!("{err}").contains("format 1"), "{err}");
-    assert_eq!(std::fs::read_to_string(&old).unwrap(), old_body, "left untouched");
+    assert_eq!(
+        std::fs::read_to_string(&old).unwrap(),
+        old_body,
+        "left untouched"
+    );
 }
 
 // ── sandbox hardening: cross-module request bounds ──────────────────────────
@@ -1098,7 +1347,12 @@ fn cross_module_requests_are_bounded_per_call() {
     let id = probe_instance(&mut host, "m", manifest);
 
     let out = host
-        .dispatch(id, b"{}", HostAction::new("flood-dispatch", probe(&["peer", "300", "8"])), &[])
+        .dispatch(
+            id,
+            b"{}",
+            HostAction::new("flood-dispatch", probe(&["peer", "300", "8"])),
+            &[],
+        )
         .unwrap();
     let reply = String::from_utf8(out.state.unwrap()).unwrap();
     assert!(reply.starts_with("256/300 "), "{reply}");
@@ -1107,20 +1361,35 @@ fn cross_module_requests_are_bounded_per_call() {
 
     // The bound is per call: the next call starts from an empty queue.
     let out = host
-        .dispatch(id, b"{}", HostAction::new("flood-dispatch", probe(&["peer", "3", "8"])), &[])
+        .dispatch(
+            id,
+            b"{}",
+            HostAction::new("flood-dispatch", probe(&["peer", "3", "8"])),
+            &[],
+        )
         .unwrap();
     assert_eq!(out.cross_dispatch.len(), 3);
 
     // Oversized payload: refused outright.
     let out = host
-        .dispatch(id, b"{}", HostAction::new("flood-dispatch", probe(&["peer", "1", "1048577"])), &[])
+        .dispatch(
+            id,
+            b"{}",
+            HostAction::new("flood-dispatch", probe(&["peer", "1", "1048577"])),
+            &[],
+        )
         .unwrap();
     let reply = String::from_utf8(out.state.unwrap()).unwrap();
     assert!(reply.starts_with("0/1 "), "{reply}");
     assert!(out.cross_dispatch.is_empty());
 
     let out = host
-        .dispatch(id, b"{}", HostAction::new("flood-subscribe", probe(&["peer", "300"])), &[])
+        .dispatch(
+            id,
+            b"{}",
+            HostAction::new("flood-subscribe", probe(&["peer", "300"])),
+            &[],
+        )
         .unwrap();
     let reply = String::from_utf8(out.state.unwrap()).unwrap();
     assert!(reply.starts_with("256/300 "), "{reply}");
@@ -1197,7 +1466,10 @@ fn dual_host_shares_one_epoch_ticker_and_stops_it_on_drop() {
     );
     // Drop joins the ticker, so they are gone immediately.
     let after = epoch_ticker_threads();
-    assert!(after + N <= during + N / 2, "tickers stopped on drop: during={during} after={after}");
+    assert!(
+        after + N <= during + N / 2,
+        "tickers stopped on drop: during={during} after={after}"
+    );
 }
 
 /// `DualHost` puts both ABI hosts on one storage backend: the `app` scope is
@@ -1211,19 +1483,36 @@ fn dual_host_shares_storage_across_abis() {
     assert_eq!(detect_abi(ASYNC_COUNTER), ModuleAbi::V2Async);
 
     let dir = tempfile::tempdir().unwrap();
-    let mut host = DualHost::with_options(Default::default(), Default::default(), Some(dir.path())).unwrap();
+    let mut host =
+        DualHost::with_options(Default::default(), Default::default(), Some(dir.path())).unwrap();
     let probe_id = probe_instance(&mut host, "probe", ModuleManifest::all("probe"));
     host.register("acounter", ASYNC_COUNTER, ModuleManifest::all("acounter"))
         .unwrap();
     let async_id = host.instantiate("acounter").unwrap();
     let state = host.init(async_id, b"{}").unwrap();
-    host.dispatch(async_id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
-        .unwrap();
+    host.dispatch(
+        async_id,
+        &state,
+        HostAction::new("increment", b"{}".to_vec()),
+        &[],
+    )
+    .unwrap();
 
     // The v0.2 module persisted its count under (persistent, "counter",
     // "count") in *its* local partition; the v0.1 probe can't see it there.
-    assert_eq!(probe_call(&mut host, probe_id, "kv-get", &["local", "counter", "count"]), "none");
-    assert_eq!(probe_call(&mut host, probe_id, "kv-set", &["app", "shared", "k", "v"]), "ok");
+    assert_eq!(
+        probe_call(
+            &mut host,
+            probe_id,
+            "kv-get",
+            &["local", "counter", "count"]
+        ),
+        "none"
+    );
+    assert_eq!(
+        probe_call(&mut host, probe_id, "kv-set", &["app", "shared", "k", "v"]),
+        "ok"
+    );
 
     let text = std::fs::read_to_string(dir.path().join("storage.json")).unwrap();
     assert!(text.contains(r#""owner":"acounter""#), "{text}");
@@ -1854,21 +2143,36 @@ fn info_reports_modified_ms_from_the_host_clock() {
         let clock = host.set_virtual_clock(1_700_000_000_000);
         let m = probe_instance(&mut host, "m", ModuleManifest::all("m"));
 
-        assert_eq!(probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"]), "none");
-        assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "v1"]), "ok");
+        assert_eq!(
+            probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"]),
+            "none"
+        );
+        assert_eq!(
+            probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "v1"]),
+            "ok"
+        );
         assert_eq!(
             probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"]),
             "1700000000000"
         );
         clock.store(1_700_000_005_000, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(probe_call(&mut host, m, "kv-set", &["app", "ns", "shared", "x"]), "ok");
+        assert_eq!(
+            probe_call(&mut host, m, "kv-set", &["app", "ns", "shared", "x"]),
+            "ok"
+        );
         // Reading does not restamp; the first entry keeps its time.
-        assert_eq!(probe_call(&mut host, m, "kv-get", &["local", "ns", "k"]), "some:v1");
+        assert_eq!(
+            probe_call(&mut host, m, "kv-get", &["local", "ns", "k"]),
+            "some:v1"
+        );
         assert_eq!(
             probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"]),
             "1700000000000"
         );
-        assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "v2"]), "ok");
+        assert_eq!(
+            probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "v2"]),
+            "ok"
+        );
         assert_eq!(
             probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"]),
             "1700000005000"
@@ -1902,7 +2206,10 @@ fn modified_ms_defaults_to_the_wall_clock() {
     let mut host = WasmtimeHost::new().unwrap();
     let m = probe_instance(&mut host, "m", ModuleManifest::all("m"));
     let before = now_ms();
-    assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "v"]), "ok");
+    assert_eq!(
+        probe_call(&mut host, m, "kv-set", &["local", "ns", "k", "v"]),
+        "ok"
+    );
     let stamp: u128 = probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"])
         .parse()
         .unwrap();
@@ -1924,12 +2231,24 @@ fn a_previous_format_storage_file_is_migrated() {
     host.set_storage_path(&file).unwrap();
     host.set_virtual_clock(42);
     let m = probe_instance(&mut host, "m", ModuleManifest::all("m"));
-    assert_eq!(probe_call(&mut host, m, "kv-get", &["local", "ns", "k"]), "some:hello");
-    assert_eq!(probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"]), "0");
-    assert_eq!(probe_call(&mut host, m, "kv-set", &["local", "ns", "k2", "x"]), "ok");
+    assert_eq!(
+        probe_call(&mut host, m, "kv-get", &["local", "ns", "k"]),
+        "some:hello"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-modified", &["local", "ns", "k"]),
+        "0"
+    );
+    assert_eq!(
+        probe_call(&mut host, m, "kv-set", &["local", "ns", "k2", "x"]),
+        "ok"
+    );
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.starts_with(r#"{"format":3,"#), "{text}");
-    assert!(text.contains(r#""persistent/2:nsk":{"v":"aGVsbG8=","m":0}"#), "{text}");
+    assert!(
+        text.contains(r#""persistent/2:nsk":{"v":"aGVsbG8=","m":0}"#),
+        "{text}"
+    );
     assert!(text.contains(r#""m":42"#), "{text}");
 }
 
@@ -1959,8 +2278,13 @@ fn instance_status_reports_liveness_without_a_guest_call() {
             Err(HostError::Trap(_))
         ));
         match host.instance_status(id) {
-            InstanceStatus::Dead { reason: Some(reason) } => {
-                assert!(reason.contains("module 'm' export `dispatch` trapped"), "{reason}");
+            InstanceStatus::Dead {
+                reason: Some(reason),
+            } => {
+                assert!(
+                    reason.contains("module 'm' export `dispatch` trapped"),
+                    "{reason}"
+                );
             }
             other => panic!("expected Dead with a reason, got {other:?}"),
         }
@@ -1980,7 +2304,8 @@ fn instance_status_reports_liveness_without_a_guest_call() {
     let mut dual = DualHost::new().unwrap();
     check(&mut dual);
     // An async-host instance through the mux.
-    dual.register("a", ASYNC_COUNTER_V02, ModuleManifest::all("a")).unwrap();
+    dual.register("a", ASYNC_COUNTER_V02, ModuleManifest::all("a"))
+        .unwrap();
     let a = dual.instantiate("a").unwrap();
     let state = dual.init(a, b"{}").unwrap();
     assert_eq!(dual.instance_status(a), InstanceStatus::Live);
@@ -1999,7 +2324,8 @@ fn denied_capabilities_lists_every_missing_grant() {
     const FETCHER: &[u8] = include_bytes!("fixtures/fetcher_module.wasm");
 
     fn check(host: &mut dyn ModuleHost) {
-        host.register("cart", COUNTER, ModuleManifest::default()).unwrap();
+        host.register("cart", COUNTER, ModuleManifest::default())
+            .unwrap();
         assert_eq!(
             host.denied_capabilities("cart"),
             vec![DeniedCapability {
@@ -2007,7 +2333,10 @@ fn denied_capabilities_lists_every_missing_grant() {
                 grant: ManifestGrant::Storage(StorageScope::Cloud),
             }]
         );
-        assert!(matches!(host.instantiate("cart"), Err(HostError::Instantiate(_))));
+        assert!(matches!(
+            host.instantiate("cart"),
+            Err(HostError::Instantiate(_))
+        ));
 
         // Storage granted, network not.
         let storage_only = ModuleManifest {
@@ -2021,16 +2350,21 @@ fn denied_capabilities_lists_every_missing_grant() {
         assert!(denied[0].import.starts_with("wasi:http/"), "{denied:?}");
 
         // Nothing granted: every missing grant is listed, each once.
-        host.register("net", FETCHER, ModuleManifest::default()).unwrap();
-        let grants: Vec<ManifestGrant> =
-            host.denied_capabilities("net").iter().map(|d| d.grant).collect();
+        host.register("net", FETCHER, ModuleManifest::default())
+            .unwrap();
+        let grants: Vec<ManifestGrant> = host
+            .denied_capabilities("net")
+            .iter()
+            .map(|d| d.grant)
+            .collect();
         assert!(grants.contains(&ManifestGrant::Http), "{grants:?}");
         let mut unique = grants.clone();
         unique.dedup();
         assert_eq!(unique.len(), grants.len(), "{grants:?}");
 
         // A linkable module and an unknown name deny nothing.
-        host.register("cart", COUNTER, ModuleManifest::all("cart")).unwrap();
+        host.register("cart", COUNTER, ModuleManifest::all("cart"))
+            .unwrap();
         assert!(host.denied_capabilities("cart").is_empty());
         assert!(host.denied_capabilities("nobody").is_empty());
     }
@@ -2051,7 +2385,8 @@ fn a_component_is_compiled_once_however_often_it_is_registered() {
     let mut host = DualHost::new().unwrap();
     assert_eq!(host.compile_stats().compiled, 0);
     for name in ["counter", "counter__a", "counter__b"] {
-        host.register(name, COUNTER, ModuleManifest::all(name)).unwrap();
+        host.register(name, COUNTER, ModuleManifest::all(name))
+            .unwrap();
     }
     let stats = host.compile_stats();
     assert_eq!((stats.compiled, stats.reused), (1, 2), "{stats:?}");
@@ -2063,23 +2398,41 @@ fn a_component_is_compiled_once_however_often_it_is_registered() {
         .dispatch(a, &state, HostAction::new("increment", b"{}".to_vec()), &[])
         .unwrap();
     assert_eq!(count(&out.state.unwrap()), 1);
-    assert_eq!(count(&host.init(b, b"{}").unwrap()), 0, "its own local storage");
+    assert_eq!(
+        count(&host.init(b, b"{}").unwrap()),
+        0,
+        "its own local storage"
+    );
 
     // A hot reload of unchanged bytes, under a different manifest.
-    host.register("counter", COUNTER, ModuleManifest::default()).unwrap();
+    host.register("counter", COUNTER, ModuleManifest::default())
+        .unwrap();
     assert_eq!(host.compile_stats().compiled, 1);
     assert!(!host.denied_capabilities("counter").is_empty());
 
     // Different bytes are a different component — also on the other ABI.
-    host.register("mirror", MIRROR, ModuleManifest::all("mirror")).unwrap();
-    host.register("async", ASYNC_COUNTER_V02, ModuleManifest::all("async")).unwrap();
-    host.register("async2", ASYNC_COUNTER_V02, ModuleManifest::all("async2")).unwrap();
+    host.register("mirror", MIRROR, ModuleManifest::all("mirror"))
+        .unwrap();
+    host.register("async", ASYNC_COUNTER_V02, ModuleManifest::all("async"))
+        .unwrap();
+    host.register("async2", ASYNC_COUNTER_V02, ModuleManifest::all("async2"))
+        .unwrap();
     let stats = host.compile_stats();
     assert_eq!((stats.compiled, stats.reused), (3, 4), "{stats:?}");
-    assert_eq!((stats.disk_hits, stats.disk_misses), (0, 0), "no disk cache configured");
+    assert_eq!(
+        (stats.disk_hits, stats.disk_misses),
+        (0, 0),
+        "no disk cache configured"
+    );
 
     // Bytes that do not compile are not remembered as compiled.
-    assert!(host.register("bad", b"\0asm\x0d\0\x01\0garbage", ModuleManifest::default()).is_err());
+    assert!(host
+        .register(
+            "bad",
+            b"\0asm\x0d\0\x01\0garbage",
+            ModuleManifest::default()
+        )
+        .is_err());
     assert_eq!(host.compile_stats().compiled, 3);
 }
 
@@ -2089,16 +2442,21 @@ fn a_component_is_compiled_once_however_often_it_is_registered() {
 #[test]
 fn compiled_code_is_released_when_nothing_uses_it() {
     let mut host = WasmtimeHost::new().unwrap();
-    host.register("m", COUNTER, ModuleManifest::all("m")).unwrap();
+    host.register("m", COUNTER, ModuleManifest::all("m"))
+        .unwrap();
     let id = host.instantiate("m").unwrap();
-    host.register("m", MIRROR, ModuleManifest::all("m")).unwrap();
+    host.register("m", MIRROR, ModuleManifest::all("m"))
+        .unwrap();
     // The live instance still runs the old code, so it is still there.
-    host.register("again", COUNTER, ModuleManifest::all("again")).unwrap();
+    host.register("again", COUNTER, ModuleManifest::all("again"))
+        .unwrap();
     assert_eq!(host.compile_stats().compiled, 2);
-    host.register("again", MIRROR, ModuleManifest::all("again")).unwrap();
+    host.register("again", MIRROR, ModuleManifest::all("again"))
+        .unwrap();
     host.destroy(id).unwrap();
     // No registration and no instance of COUNTER is left.
-    host.register("back", COUNTER, ModuleManifest::all("back")).unwrap();
+    host.register("back", COUNTER, ModuleManifest::all("back"))
+        .unwrap();
     assert_eq!(host.compile_stats().compiled, 3);
 }
 
@@ -2115,7 +2473,8 @@ fn precompiling_on_another_thread_spares_register_the_compilation() {
         .unwrap()
         .unwrap();
     assert_eq!(host.compile_stats().compiled, 1);
-    host.register("counter", COUNTER, ModuleManifest::all("counter")).unwrap();
+    host.register("counter", COUNTER, ModuleManifest::all("counter"))
+        .unwrap();
     let stats = host.compile_stats();
     assert_eq!((stats.compiled, stats.reused), (1, 1), "{stats:?}");
     drop(precompiled);
@@ -2123,9 +2482,16 @@ fn precompiling_on_another_thread_spares_register_the_compilation() {
     assert_eq!(count(&host.init(id, b"{}").unwrap()), 0);
 
     // Bad bytes fail in `precompile`, naming the label.
-    let err = host.compiler().precompile("broken", b"not wasm").unwrap_err();
+    let err = host
+        .compiler()
+        .precompile("broken", b"not wasm")
+        .unwrap_err();
     assert!(matches!(err, HostError::Instantiate(_)), "{err}");
-    assert!(err.to_string().contains("module 'broken' cannot be registered"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("module 'broken' cannot be registered"),
+        "{err}"
+    );
     // The compiler outlives the host it came from without keeping it usable.
     let compiler = host.compiler();
     drop(host);
@@ -2147,11 +2513,17 @@ fn the_disk_cache_spares_a_later_host_the_compilation() {
 
     let run = |config: &HostConfig| {
         let mut host = DualHost::with_config(config).unwrap();
-        host.register("counter", COUNTER, ModuleManifest::all("counter")).unwrap();
+        host.register("counter", COUNTER, ModuleManifest::all("counter"))
+            .unwrap();
         let id = host.instantiate("counter").unwrap();
         let state = host.init(id, b"{}").unwrap();
         let out = host
-            .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+            .dispatch(
+                id,
+                &state,
+                HostAction::new("increment", b"{}".to_vec()),
+                &[],
+            )
             .unwrap();
         assert_eq!(count(&out.state.unwrap()), 1);
         host.compile_stats()
@@ -2250,7 +2622,11 @@ fn startup_timing() {
     let ms = |d: Duration| format!("{:>9.1} ms", d.as_secs_f64() * 1e3);
 
     for strategy in [ExecStrategy::Jit, ExecStrategy::Interpreter] {
-        for (label, cached) in [("no disk cache", false), ("disk cache, cold", true), ("disk cache, warm", true)] {
+        for (label, cached) in [
+            ("no disk cache", false),
+            ("disk cache, cold", true),
+            ("disk cache, warm", true),
+        ] {
             let mut config = HostConfig::default();
             config.limits = limits;
             config.strategy = strategy;
@@ -2260,10 +2636,12 @@ fn startup_timing() {
             let mut host = DualHost::with_config(&config).unwrap();
 
             let t = Instant::now();
-            host.register("ts", &bytes, ModuleManifest::all("ts")).unwrap();
+            host.register("ts", &bytes, ModuleManifest::all("ts"))
+                .unwrap();
             let register = t.elapsed();
             let t = Instant::now();
-            host.register("ts__b", &bytes, ModuleManifest::all("ts__b")).unwrap();
+            host.register("ts__b", &bytes, ModuleManifest::all("ts__b"))
+                .unwrap();
             let register_again = t.elapsed();
             let t = Instant::now();
             let id = host.instantiate("ts").unwrap();
@@ -2272,8 +2650,13 @@ fn startup_timing() {
             let state = host.init(id, b"{}").unwrap();
             let init = t.elapsed();
             let t = Instant::now();
-            host.dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
-                .unwrap();
+            host.dispatch(
+                id,
+                &state,
+                HostAction::new("increment", b"{}".to_vec()),
+                &[],
+            )
+            .unwrap();
             let dispatch = t.elapsed();
             println!(
                 "{strategy:?} / {label:<17} register {}  2nd name {}  instantiate {}  init {}  dispatch {}",
@@ -2302,8 +2685,10 @@ fn wasi_gives_a_module_no_ambient_authority() {
         name: "sandbox".into(),
         ..ModuleManifest::default()
     };
-    for (label, manifest) in [("deny-all", denied), ("grant-all", ModuleManifest::all("sandbox"))]
-    {
+    for (label, manifest) in [
+        ("deny-all", denied),
+        ("grant-all", ModuleManifest::all("sandbox")),
+    ] {
         let mut host = WasmtimeHost::new().unwrap();
         host.register("sandbox", SANDBOX, manifest).unwrap();
         let id = host.instantiate("sandbox").unwrap();

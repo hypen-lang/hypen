@@ -114,7 +114,12 @@ impl TreeMirror {
     /// ignored, like a DOM client would.
     pub fn apply(&mut self, patch: &Patch) {
         match patch {
-            Patch::Create { id, element_type, props, semantics } => {
+            Patch::Create {
+                id,
+                element_type,
+                props,
+                semantics,
+            } => {
                 self.remove_subtree(id);
                 self.nodes.insert(
                     Arc::clone(id),
@@ -148,9 +153,21 @@ impl TreeMirror {
                     node.text = Some(text.clone());
                 }
             }
-            Patch::Insert { parent_id, id, before_id }
-            | Patch::Move { parent_id, id, before_id }
-            | Patch::Attach { parent_id, id, before_id } => {
+            Patch::Insert {
+                parent_id,
+                id,
+                before_id,
+            }
+            | Patch::Move {
+                parent_id,
+                id,
+                before_id,
+            }
+            | Patch::Attach {
+                parent_id,
+                id,
+                before_id,
+            } => {
                 self.link(parent_id, id, before_id.as_ref());
             }
             Patch::Remove { id, .. } => self.remove_subtree(id),
@@ -186,7 +203,10 @@ impl TreeMirror {
                 semantics: node.semantics.clone(),
             });
             if let Some(text) = &node.text {
-                out.push(Patch::SetText { id: Arc::clone(id), text: text.clone() });
+                out.push(Patch::SetText {
+                    id: Arc::clone(id),
+                    text: text.clone(),
+                });
             }
         }
         let root: Arc<str> = Arc::from(ROOT);
@@ -277,12 +297,14 @@ impl PatchHub {
                 return;
             }
         };
-        state.subscribers.retain(|sub| match sub.tx.try_send(Arc::clone(&frame)) {
-            Ok(()) => true,
-            // Stalled or gone: drop it. The client's EventSource reconnects
-            // and resyncs from a snapshot.
-            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => false,
-        });
+        state
+            .subscribers
+            .retain(|sub| match sub.tx.try_send(Arc::clone(&frame)) {
+                Ok(()) => true,
+                // Stalled or gone: drop it. The client's EventSource reconnects
+                // and resyncs from a snapshot.
+                Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => false,
+            });
     }
 
     /// Open a capture window: until the returned guard is finished or
@@ -311,7 +333,11 @@ impl PatchHub {
         let id = state.next_subscriber;
         state.next_subscriber += 1;
         state.subscribers.push(Subscriber { id, tx });
-        Ok(Subscription { id, frames: rx, hub: Arc::clone(self) })
+        Ok(Subscription {
+            id,
+            frames: rx,
+            hub: Arc::clone(self),
+        })
     }
 
     #[cfg(test)]
@@ -383,11 +409,19 @@ mod tests {
     }
 
     fn insert(parent: &str, node: &str, before: Option<&str>) -> Patch {
-        Patch::Insert { parent_id: id(parent), id: id(node), before_id: before.map(id) }
+        Patch::Insert {
+            parent_id: id(parent),
+            id: id(node),
+            before_id: before.map(id),
+        }
     }
 
     fn set_prop(node: &str, name: &str, value: Value) -> Patch {
-        Patch::SetProp { id: id(node), name: name.into(), value }
+        Patch::SetProp {
+            id: id(node),
+            name: name.into(),
+            value,
+        }
     }
 
     /// The tree as nested text, e.g. `Column[Text{0=a}, Button]`.
@@ -450,10 +484,17 @@ mod tests {
         );
 
         m.apply(&set_prop("2", "0", json!("Count: 1")));
-        m.apply(&Patch::RemoveProp { id: id("3"), name: "action".into() });
+        m.apply(&Patch::RemoveProp {
+            id: id("3"),
+            name: "action".into(),
+        });
         m.apply(&create("5", "Text", json!({ "0": "new" })));
         m.apply(&insert("1", "5", Some("2")));
-        m.apply(&Patch::Move { parent_id: id("1"), id: id("3"), before_id: Some(id("5")) });
+        m.apply(&Patch::Move {
+            parent_id: id("1"),
+            id: id("3"),
+            before_id: Some(id("5")),
+        });
         assert_eq!(
             shape(&m),
             r#"Column[Button[Text{0="+1"}], Text{0="new"}, Text{0="Count: 1"}]"#
@@ -463,17 +504,27 @@ mod tests {
         let rebuilt = mirror_of(&m.snapshot());
         assert_eq!(shape(&rebuilt), shape(&m));
         // The snapshot folds prop changes into the Create — no history.
-        assert_eq!(m.snapshot().len(), m.len() * 2, "one Create + one Insert per node");
+        assert_eq!(
+            m.snapshot().len(),
+            m.len() * 2,
+            "one Create + one Insert per node"
+        );
     }
 
     #[test]
     fn remove_drops_the_subtree_and_clear_children_empties_a_node() {
         let mut m = mirror_of(&sample());
-        m.apply(&Patch::Remove { id: id("3"), transition: false });
+        m.apply(&Patch::Remove {
+            id: id("3"),
+            transition: false,
+        });
         assert_eq!(shape(&m), r#"Column[Text{0="Count: 0"}]"#);
         assert_eq!(m.len(), 2, "the Button's child went with it");
         // The engine also emits Removes for descendants; they are no-ops now.
-        m.apply(&Patch::Remove { id: id("4"), transition: false });
+        m.apply(&Patch::Remove {
+            id: id("4"),
+            transition: false,
+        });
 
         let mut m = mirror_of(&sample());
         m.apply(&Patch::ClearChildren { id: id("1") });
@@ -490,10 +541,17 @@ mod tests {
 
         let mut client = mirror_of(&m.snapshot());
         assert_eq!(shape(&client), shape(&m));
-        let attach = Patch::Attach { parent_id: id("1"), id: id("3"), before_id: Some(id("2")) };
+        let attach = Patch::Attach {
+            parent_id: id("1"),
+            id: id("3"),
+            before_id: Some(id("2")),
+        };
         m.apply(&attach);
         client.apply(&attach);
-        assert_eq!(shape(&client), r#"Column[Button{action="@actions.increment"}[Text{0="+1"}], Text{0="Count: 0"}]"#);
+        assert_eq!(
+            shape(&client),
+            r#"Column[Button{action="@actions.increment"}[Text{0="+1"}], Text{0="Count: 0"}]"#
+        );
         assert_eq!(shape(&client), shape(&m));
     }
 
@@ -505,9 +563,16 @@ mod tests {
             hub.publish(&[set_prop("2", "0", json!(format!("Count: {i}")))]);
             let row = format!("row{i}");
             hub.publish(&[create(&row, "Text", json!({})), insert("1", &row, None)]);
-            hub.publish(&[Patch::Remove { id: id(&row), transition: false }]);
+            hub.publish(&[Patch::Remove {
+                id: id(&row),
+                transition: false,
+            }]);
         }
-        assert_eq!(hub.mirror_len(), 4, "30k batches later the tree is still 4 nodes");
+        assert_eq!(
+            hub.mirror_len(),
+            4,
+            "30k batches later the tree is still 4 nodes"
+        );
         assert_eq!(hub.snapshot().len(), 8);
     }
 
@@ -516,7 +581,10 @@ mod tests {
         let mut m = TreeMirror::default();
         m.apply(&set_prop("ghost", "0", json!(1)));
         m.apply(&insert("ghost", "also-ghost", None));
-        m.apply(&Patch::Remove { id: id("ghost"), transition: true });
+        m.apply(&Patch::Remove {
+            id: id("ghost"),
+            transition: true,
+        });
         m.apply(&Patch::ClearChildren { id: id("ghost") });
         m.apply(&Patch::Detach { id: id("ghost") });
         assert!(m.snapshot().is_empty());
@@ -544,12 +612,18 @@ mod tests {
         assert_eq!(pushed.len(), 2, "the two out-of-band batches: {pushed:?}");
         assert!(pushed[0].contains("Column"));
         assert!(pushed[1].contains("timer"));
-        assert!(pushed.iter().all(|f| !f.contains("in-dispatch")), "not pushed: {pushed:?}");
+        assert!(
+            pushed.iter().all(|f| !f.contains("in-dispatch")),
+            "not pushed: {pushed:?}"
+        );
 
         let delta = serde_json::to_string(&dispatch_delta).unwrap();
         assert_eq!(dispatch_delta.len(), 1);
         assert!(delta.contains("in-dispatch"));
-        assert!(!delta.contains("timer") && !delta.contains("Column"), "not in the response: {delta}");
+        assert!(
+            !delta.contains("timer") && !delta.contains("Column"),
+            "not in the response: {delta}"
+        );
     }
 
     #[test]
@@ -568,8 +642,9 @@ mod tests {
     #[test]
     fn subscribers_are_capped_and_removed_on_drop() {
         let hub = Arc::new(PatchHub::new());
-        let subs: Vec<Subscription> =
-            (0..MAX_SUBSCRIBERS).map(|_| hub.subscribe().unwrap()).collect();
+        let subs: Vec<Subscription> = (0..MAX_SUBSCRIBERS)
+            .map(|_| hub.subscribe().unwrap())
+            .collect();
         assert_eq!(hub.subscribe().err(), Some(TooManySubscribers));
         drop(subs);
         assert_eq!(hub.subscriber_count(), 0);

@@ -53,32 +53,63 @@ use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 
 use crate::app::{canonical, instance_spec, plan_usages, Core, Health, Runtime};
-use crate::template;
 use crate::cli::ActionSource;
 use crate::error::{one_line, ModuleStage, RuntimeError};
 use crate::sync::lock;
+use crate::template;
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// One thing a batch of file changes caused.
 #[derive(Debug)]
 pub enum ReloadEvent {
-    ModuleReloaded { scope: String },
-    ModuleReloadFailed { scope: String, error: RuntimeError },
-    TemplateUpdated { name: String },
-    TemplateReadFailed { name: String, error: RuntimeError },
-    ScopeMinted { scope: String, config: serde_json::Value },
-    MintFailed { scope: String, error: RuntimeError },
+    ModuleReloaded {
+        scope: String,
+    },
+    ModuleReloadFailed {
+        scope: String,
+        error: RuntimeError,
+    },
+    TemplateUpdated {
+        name: String,
+    },
+    TemplateReadFailed {
+        name: String,
+        error: RuntimeError,
+    },
+    ScopeMinted {
+        scope: String,
+        config: serde_json::Value,
+    },
+    MintFailed {
+        scope: String,
+        error: RuntimeError,
+    },
     /// A per-usage scope no template references any more was torn down.
-    ScopeRetired { scope: String },
+    ScopeRetired {
+        scope: String,
+    },
     /// It was torn down, but its `on_destroyed` hook (or the host) objected.
-    ScopeRetiredWithError { scope: String, error: RuntimeError },
+    ScopeRetiredWithError {
+        scope: String,
+        error: RuntimeError,
+    },
     /// Single-module mode: the template's declaration config changed, so the
     /// module was restarted with it.
-    ModuleReseeded { scope: String, config: serde_json::Value },
-    ModuleReseedFailed { scope: String, error: RuntimeError },
-    Rerendered { entry: String },
-    RerenderFailed { error: RuntimeError },
+    ModuleReseeded {
+        scope: String,
+        config: serde_json::Value,
+    },
+    ModuleReseedFailed {
+        scope: String,
+        error: RuntimeError,
+    },
+    Rerendered {
+        entry: String,
+    },
+    RerenderFailed {
+        error: RuntimeError,
+    },
 }
 
 impl fmt::Display for ReloadEvent {
@@ -99,10 +130,17 @@ impl fmt::Display for ReloadEvent {
                 write!(f, "minting `{scope}` failed: {}", one_line(error))
             }
             ReloadEvent::ScopeRetired { scope } => {
-                write!(f, "retired usage scope `{scope}` (no template references it)")
+                write!(
+                    f,
+                    "retired usage scope `{scope}` (no template references it)"
+                )
             }
             ReloadEvent::ScopeRetiredWithError { scope, error } => {
-                write!(f, "retired usage scope `{scope}`; its teardown failed: {}", one_line(error))
+                write!(
+                    f,
+                    "retired usage scope `{scope}`; its teardown failed: {}",
+                    one_line(error)
+                )
             }
             ReloadEvent::ModuleReseeded { scope, config } => write!(
                 f,
@@ -130,7 +168,10 @@ impl Runtime {
         let core = self.core();
         let mut paths: Vec<PathBuf> = Vec::new();
         let wasm = core.modules.iter().map(|m| &m.spec.wasm);
-        let templates = core.ui.iter().flat_map(|ui| ui.files.iter().map(|f| &f.path));
+        let templates = core
+            .ui
+            .iter()
+            .flat_map(|ui| ui.files.iter().map(|f| &f.path));
         for path in wasm.chain(templates) {
             if !paths.contains(path) {
                 paths.push(path.clone());
@@ -168,9 +209,17 @@ impl Runtime {
         // The module table is read live, so scopes minted since boot are
         // included.
         let mut by_file: Vec<(PathBuf, Vec<String>)> = Vec::new();
-        for module in self.core().modules.iter().filter(|m| changed.contains(&m.spec.wasm)) {
+        for module in self
+            .core()
+            .modules
+            .iter()
+            .filter(|m| changed.contains(&m.spec.wasm))
+        {
             let scope = module.spec.scope.clone();
-            match by_file.iter_mut().find(|(file, _)| *file == module.spec.wasm) {
+            match by_file
+                .iter_mut()
+                .find(|(file, _)| *file == module.spec.wasm)
+            {
                 Some((_, scopes)) => scopes.push(scope),
                 None => by_file.push((module.spec.wasm.clone(), vec![scope])),
             }
@@ -182,8 +231,11 @@ impl Runtime {
                     let kind = e.kind();
                     for scope in scopes {
                         // One OS error cannot be cloned; rebuild it per scope.
-                        let error =
-                            RuntimeError::io("read", &file, std::io::Error::new(kind, e.to_string()));
+                        let error = RuntimeError::io(
+                            "read",
+                            &file,
+                            std::io::Error::new(kind, e.to_string()),
+                        );
                         events.push(ReloadEvent::ModuleReloadFailed { scope, error });
                     }
                     continue;
@@ -192,9 +244,11 @@ impl Runtime {
             // Kept until every scope of this file has registered, so they
             // all find the code compiled. A compile error is not reported
             // here: each scope's `register` reports it with its own name.
-            let _precompiled = self
-                .compiler()
-                .and_then(|compiler| compiler.precompile(&file.display().to_string(), &bytes).ok());
+            let _precompiled = self.compiler().and_then(|compiler| {
+                compiler
+                    .precompile(&file.display().to_string(), &bytes)
+                    .ok()
+            });
             for scope in scopes {
                 let mut core = self.core();
                 let Some(index) = core.modules.iter().position(|m| m.spec.scope == scope) else {
@@ -309,7 +363,9 @@ impl Core {
                         None => ui.sources.set(&file.name, source),
                     }
                     any = true;
-                    events.push(ReloadEvent::TemplateUpdated { name: file.name.clone() });
+                    events.push(ReloadEvent::TemplateUpdated {
+                        name: file.name.clone(),
+                    });
                 }
                 Err(e) => events.push(ReloadEvent::TemplateReadFailed {
                     name: file.name.clone(),
@@ -391,7 +447,13 @@ impl Core {
             .instances
             .iter()
             .filter(|i| !self.modules.iter().any(|m| m.spec.scope == i.scope))
-            .map(|i| (i.scope.clone(), i.config.clone(), instance_spec(&app.manifest, i)))
+            .map(|i| {
+                (
+                    i.scope.clone(),
+                    i.config.clone(),
+                    instance_spec(&app.manifest, i),
+                )
+            })
             .collect();
         // The entry is the app itself: never retired, whatever the plan says.
         let entry_scope = app.manifest.entry().name.scope().as_str().to_string();
@@ -476,7 +538,10 @@ impl Fingerprint {
     /// `None` while the file cannot be stat'ed (e.g. mid-replace by a build).
     fn of(path: &Path) -> Option<Self> {
         let meta = std::fs::metadata(path).ok()?;
-        Some(Fingerprint { modified: meta.modified().ok()?, len: meta.len() })
+        Some(Fingerprint {
+            modified: meta.modified().ok()?,
+            len: meta.len(),
+        })
     }
 }
 
@@ -561,13 +626,19 @@ pub fn spawn_watcher(
             }
         }
     })
-    .map_err(|source| RuntimeError::Watch { path: PathBuf::from("."), source })?;
+    .map_err(|source| RuntimeError::Watch {
+        path: PathBuf::from("."),
+        source,
+    })?;
 
     for dir in &dirs {
         debouncer
             .watcher()
             .watch(dir, RecursiveMode::NonRecursive)
-            .map_err(|source| RuntimeError::Watch { path: dir.clone(), source })?;
+            .map_err(|source| RuntimeError::Watch {
+                path: dir.clone(),
+                source,
+            })?;
     }
     eprintln!(
         "[reload] watching {} file(s) in {} director{} ({}ms debounce)",
@@ -607,7 +678,10 @@ mod tests {
 
         // A real rewrite — even with identical bytes — is a change, once.
         rewrite(&wasm, "v1", Duration::from_secs(2_000));
-        assert_eq!(filter.changed([wasm.clone(), wasm.clone()]), vec![wasm.clone()]);
+        assert_eq!(
+            filter.changed([wasm.clone(), wasm.clone()]),
+            vec![wasm.clone()]
+        );
         // …and the reload's own read of it is not another one.
         let _ = std::fs::read(&wasm).unwrap();
         assert!(filter.changed([wasm.clone()]).is_empty());
@@ -641,7 +715,10 @@ mod tests {
     /// files the runtime hosts count, each once.
     #[test]
     fn directory_events_are_filtered_to_the_watched_files() {
-        let watched = [PathBuf::from("/app/a.wasm"), PathBuf::from("/app/app.hypen")];
+        let watched = [
+            PathBuf::from("/app/a.wasm"),
+            PathBuf::from("/app/app.hypen"),
+        ];
         let reported = [
             "/app/a.wasm.tmp123",
             "/app/a.wasm",
@@ -651,7 +728,10 @@ mod tests {
             "/elsewhere/a.wasm",
         ]
         .map(PathBuf::from);
-        assert_eq!(relevant(reported, &watched), vec![PathBuf::from("/app/a.wasm")]);
+        assert_eq!(
+            relevant(reported, &watched),
+            vec![PathBuf::from("/app/a.wasm")]
+        );
         assert!(relevant([PathBuf::from("/app/a.wasm")], &[]).is_empty());
     }
 
@@ -676,14 +756,21 @@ mod tests {
 
     #[test]
     fn reload_events_render_as_log_lines() {
-        let event = ReloadEvent::ModuleReloaded { scope: "counter__a".into() };
+        let event = ReloadEvent::ModuleReloaded {
+            scope: "counter__a".into(),
+        };
         assert_eq!(event.to_string(), "counter__a reloaded");
         let event = ReloadEvent::MintFailed {
             scope: "counter__b".into(),
             error: RuntimeError::Internal("x"),
         };
-        assert_eq!(event.to_string(), "minting `counter__b` failed: internal error: x");
-        let event = ReloadEvent::ScopeRetired { scope: "counter__a".into() };
+        assert_eq!(
+            event.to_string(),
+            "minting `counter__b` failed: internal error: x"
+        );
+        let event = ReloadEvent::ScopeRetired {
+            scope: "counter__a".into(),
+        };
         assert_eq!(
             event.to_string(),
             "retired usage scope `counter__a` (no template references it)"
@@ -701,6 +788,9 @@ mod tests {
             scope: "counter__a".into(),
             config: serde_json::json!({ "start": 5 }),
         };
-        assert_eq!(event.to_string(), "minted usage scope `counter__a` (config {\"start\":5})");
+        assert_eq!(
+            event.to_string(),
+            "minted usage scope `counter__a` (config {\"start\":5})"
+        );
     }
 }

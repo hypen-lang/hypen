@@ -240,8 +240,8 @@ fn resume_state_arg(scope: &str, state: JsValue) -> Result<Option<serde_json::Va
         thrown.stage = Some("resume");
         thrown
     };
-    let value: serde_json::Value = serde_wasm_bindgen::from_value(state)
-        .map_err(|e| refuse(format!("is not JSON ({e})")))?;
+    let value: serde_json::Value =
+        serde_wasm_bindgen::from_value(state).map_err(|e| refuse(format!("is not JSON ({e})")))?;
     if !value.is_object() {
         return Err(refuse("must be a JSON object".into()));
     }
@@ -322,7 +322,9 @@ unsafe impl Sync for JsEffectHandler {}
 impl JsEffectHandler {
     fn call(&self, scope: &str, effect: &Effect) {
         let effect_js = match effect {
-            Effect::Navigate(path) => plain(&serde_json::json!({ "type": "navigate", "path": path })),
+            Effect::Navigate(path) => {
+                plain(&serde_json::json!({ "type": "navigate", "path": path }))
+            }
             Effect::Delay { ms, then } => {
                 plain(&serde_json::json!({ "type": "delay", "ms": ms, "then": then }))
             }
@@ -330,7 +332,10 @@ impl JsEffectHandler {
             // Handled engine-side; never forwarded.
             Effect::Log { .. } => return,
         };
-        if let Err(thrown) = self.0.call2(&JsValue::NULL, &JsValue::from_str(scope), &effect_js) {
+        if let Err(thrown) = self
+            .0
+            .call2(&JsValue::NULL, &JsValue::from_str(scope), &effect_js)
+        {
             crate::logger::log(
                 crate::logger::LogLevel::Warn,
                 crate::logger::LogScope::Engine,
@@ -369,11 +374,9 @@ fn http_effect_js(http: &HttpEffect) -> JsValue {
     set(&request, "method", JsValue::from_str(&http.request.method));
     set(&request, "url", JsValue::from_str(&http.request.url));
     set(&request, "headers", plain(&http.request.headers));
-    let body = http
-        .request
-        .body
-        .as_deref()
-        .map_or(JsValue::NULL, |bytes| js_sys::Uint8Array::from(bytes).into());
+    let body = http.request.body.as_deref().map_or(JsValue::NULL, |bytes| {
+        js_sys::Uint8Array::from(bytes).into()
+    });
     set(&request, "body", body);
     set(
         &request,
@@ -448,9 +451,8 @@ fn http_outcome_arg(result: &JsValue) -> Result<HttpOutcome, Thrown> {
 
             let headers_js = get(result, "headers");
             let mut headers: Vec<(String, String)> = Vec::new();
-            let bad_headers = || {
-                bad("`headers` must be an object of strings or an array of [name, value] pairs")
-            };
+            let bad_headers =
+                || bad("`headers` must be an object of strings or an array of [name, value] pairs");
             if missing(&headers_js) {
                 // No headers.
             } else if js_sys::Array::is_array(&headers_js) {
@@ -490,7 +492,9 @@ fn http_outcome_arg(result: &JsValue) -> Result<HttpOutcome, Thrown> {
             } else if body_js.is_instance_of::<js_sys::ArrayBuffer>() {
                 js_sys::Uint8Array::new(&body_js).to_vec()
             } else {
-                return Err(bad("`body` must be a Uint8Array, an ArrayBuffer or a string"));
+                return Err(bad(
+                    "`body` must be a Uint8Array, an ArrayBuffer or a string",
+                ));
             };
             Ok(HttpOutcome::Response(HttpResponse {
                 status,

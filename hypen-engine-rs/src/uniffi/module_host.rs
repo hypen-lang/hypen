@@ -195,7 +195,9 @@ impl HypenModuleHost {
     #[uniffi::constructor]
     pub fn with_config(config_json: String) -> Result<std::sync::Arc<Self>, HypenError> {
         let host = DualHost::with_config(&parse_config(&config_json)?)?;
-        Ok(std::sync::Arc::new(Self { inner: Mutex::new(host) }))
+        Ok(std::sync::Arc::new(Self {
+            inner: Mutex::new(host),
+        }))
     }
 
     /// Register a component. ABI (v0.1 sync / v0.2 async) is sniffed from
@@ -211,11 +213,17 @@ impl HypenModuleHost {
         manifest_json: String,
     ) -> Result<(), HypenError> {
         let manifest: ModuleManifest = if manifest_json.trim().is_empty() {
-            ModuleManifest { name: name.clone(), ..ModuleManifest::default() }
+            ModuleManifest {
+                name: name.clone(),
+                ..ModuleManifest::default()
+            }
         } else {
             serde_json::from_str(&manifest_json).map_err(|e| bad(format!("manifest: {e}")))?
         };
-        self.inner.lock().unwrap().register(&name, &component, manifest)?;
+        self.inner
+            .lock()
+            .unwrap()
+            .register(&name, &component, manifest)?;
         Ok(())
     }
 
@@ -305,13 +313,20 @@ impl HypenModuleHost {
     /// was destroyed. Answered from the host's bookkeeping — no module code
     /// runs.
     pub fn is_alive(&self, id: u64) -> bool {
-        self.inner.lock().unwrap().instance_status(ModuleInstanceId(id)) == InstanceStatus::Live
+        self.inner
+            .lock()
+            .unwrap()
+            .instance_status(ModuleInstanceId(id))
+            == InstanceStatus::Live
     }
 
     /// What killed the instance (module, export, cause), or `None` if it is
     /// live, was destroyed, or never existed.
     pub fn death_reason(&self, id: u64) -> Option<String> {
-        self.inner.lock().unwrap().death_reason(ModuleInstanceId(id))
+        self.inner
+            .lock()
+            .unwrap()
+            .death_reason(ModuleInstanceId(id))
     }
 
     /// The capabilities the module registered under `name` imports but was

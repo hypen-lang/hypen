@@ -269,7 +269,12 @@ fn reserved_and_pre_scoped_names_are_never_accepted_by_name() {
                 rig.send(name, Some(bind.clone()))
             });
         }
-        for name in ["__hypen_bind", "__hypen_reorder", "__hypen_pin", "__hypen_x"] {
+        for name in [
+            "__hypen_bind",
+            "__hypen_reorder",
+            "__hypen_pin",
+            "__hypen_x",
+        ] {
             rig.assert_dropped(&format!("{policy}: bare {name}"), |rig| {
                 rig.send(name, Some(bind.clone()))
             });

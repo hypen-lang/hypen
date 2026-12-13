@@ -44,7 +44,9 @@ impl Origin {
             .ok_or_else(|| format!("`{raw}` is not an origin (expected http://host[:port])"))?;
         let well_formed = !rest.is_empty()
             && !rest.starts_with(':')
-            && !rest.contains(|c: char| c == '/' || c == '?' || c == '#' || c == '@' || c.is_whitespace());
+            && !rest.contains(|c: char| {
+                c == '/' || c == '?' || c == '#' || c == '@' || c.is_whitespace()
+            });
         if !well_formed {
             return Err(format!(
                 "`{raw}` is not an origin (expected http://host[:port], no path)"
@@ -221,8 +223,9 @@ impl Policy {
         self.check_host(head.host.as_deref())?;
 
         let path = head.url.split(['?', '#']).next().unwrap_or_default();
-        let (route, method) = Route::lookup(path)
-            .ok_or_else(|| RequestError::NotFound { path: path.to_string() })?;
+        let (route, method) = Route::lookup(path).ok_or_else(|| RequestError::NotFound {
+            path: path.to_string(),
+        })?;
 
         let cors = self.check_origin(head.origin.as_deref())?;
 
@@ -246,10 +249,14 @@ impl Policy {
 
         if method == Method::Post {
             if !is_json(head.content_type.as_deref()) {
-                return Err(RequestError::UnsupportedMediaType { got: head.content_type.clone() });
+                return Err(RequestError::UnsupportedMediaType {
+                    got: head.content_type.clone(),
+                });
             }
             if head.content_length.is_some_and(|n| n > MAX_BODY_BYTES) {
-                return Err(RequestError::PayloadTooLarge { limit: MAX_BODY_BYTES });
+                return Err(RequestError::PayloadTooLarge {
+                    limit: MAX_BODY_BYTES,
+                });
             }
         }
         Ok(Admission::Route { route, cors })
@@ -258,14 +265,19 @@ impl Policy {
     fn check_host(&self, host: Option<&str>) -> Result<(), RequestError> {
         let host = host.ok_or(RequestError::MissingHost)?;
         let lowered = host.trim().to_lowercase();
-        let ours = LOOPBACK_HOSTS
-            .iter()
-            .any(|name| lowered.strip_prefix(name).and_then(|rest| rest.strip_prefix(':'))
-                == Some(self.port.to_string().as_str()));
+        let ours = LOOPBACK_HOSTS.iter().any(|name| {
+            lowered
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix(':'))
+                == Some(self.port.to_string().as_str())
+        });
         if ours {
             Ok(())
         } else {
-            Err(RequestError::ForbiddenHost { host: host.to_string(), port: self.port })
+            Err(RequestError::ForbiddenHost {
+                host: host.to_string(),
+                port: self.port,
+            })
         }
     }
 
@@ -275,7 +287,9 @@ impl Policy {
         let Some(raw) = origin else {
             return Ok(None);
         };
-        let forbidden = || RequestError::ForbiddenOrigin { origin: raw.to_string() };
+        let forbidden = || RequestError::ForbiddenOrigin {
+            origin: raw.to_string(),
+        };
         // `null` (sandboxed frames, file://) and anything unparseable is foreign.
         let origin = Origin::parse(raw).map_err(|_| forbidden())?;
         let own = LOOPBACK_HOSTS
@@ -313,7 +327,9 @@ pub fn read_body(reader: &mut dyn Read, limit: usize) -> Result<Vec<u8>, Request
     reader
         .take(limit as u64 + 1)
         .read_to_end(&mut body)
-        .map_err(|e| RequestError::BodyRead { message: e.to_string() })?;
+        .map_err(|e| RequestError::BodyRead {
+            message: e.to_string(),
+        })?;
     if body.len() > limit {
         return Err(RequestError::PayloadTooLarge { limit });
     }
@@ -332,14 +348,19 @@ pub fn parse_dispatch(body: &[u8]) -> Result<DispatchRequest, RequestError> {
         #[serde(default)]
         sender: Option<String>,
     }
-    let body: Body = serde_json::from_slice(body)
-        .map_err(|e| RequestError::InvalidJson { message: e.to_string() })?;
+    let body: Body = serde_json::from_slice(body).map_err(|e| RequestError::InvalidJson {
+        message: e.to_string(),
+    })?;
     if body.action.is_empty() {
         return Err(RequestError::InvalidRequest {
             message: "`action` must be a non-empty string".to_string(),
         });
     }
-    Ok(DispatchRequest::new(&body.action, body.payload, body.sender))
+    Ok(DispatchRequest::new(
+        &body.action,
+        body.payload,
+        body.sender,
+    ))
 }
 
 #[cfg(test)]
@@ -394,10 +415,18 @@ mod tests {
         let p = policy();
         assert_eq!(
             p.admit(&get("/missing")),
-            Err(RequestError::NotFound { path: "/missing".into() })
+            Err(RequestError::NotFound {
+                path: "/missing".into()
+            })
         );
         let err = p.admit(&get("/dispatch")).unwrap_err();
-        assert_eq!(err, RequestError::MethodNotAllowed { path: "/dispatch".into(), allow: "POST" });
+        assert_eq!(
+            err,
+            RequestError::MethodNotAllowed {
+                path: "/dispatch".into(),
+                allow: "POST"
+            }
+        );
         assert_eq!(err.status(), 405);
         let mut head = post_dispatch();
         head.url = "/state".into();
@@ -410,7 +439,12 @@ mod tests {
     #[test]
     fn host_must_be_a_loopback_name_with_our_port() {
         let p = policy();
-        for good in ["127.0.0.1:4000", "localhost:4000", "LOCALHOST:4000", "[::1]:4000"] {
+        for good in [
+            "127.0.0.1:4000",
+            "localhost:4000",
+            "LOCALHOST:4000",
+            "[::1]:4000",
+        ] {
             let mut head = get("/state");
             head.host = Some(good.into());
             assert!(p.admit(&head).is_ok(), "{good}");
@@ -444,7 +478,10 @@ mod tests {
             head.origin = Some("https://evil.example".into());
             let err = p.admit(&head).unwrap_err();
             assert_eq!(err.code(), "forbidden_origin", "{url}");
-            assert!(err.hint().unwrap().contains("--allow-origin https://evil.example"));
+            assert!(err
+                .hint()
+                .unwrap()
+                .contains("--allow-origin https://evil.example"));
         }
         // The CSRF shape: a cross-origin "simple" POST.
         let mut head = post_dispatch();
@@ -464,7 +501,11 @@ mod tests {
     #[test]
     fn own_and_allow_listed_origins_are_admitted() {
         let p = policy();
-        for own in ["http://127.0.0.1:4000", "http://localhost:4000", "http://[::1]:4000"] {
+        for own in [
+            "http://127.0.0.1:4000",
+            "http://localhost:4000",
+            "http://[::1]:4000",
+        ] {
             let mut head = post_dispatch();
             head.origin = Some(own.into());
             assert_eq!(p.admit(&head), Ok(route(Route::Dispatch)), "{own}");
@@ -474,7 +515,10 @@ mod tests {
         let cors = Origin::parse("http://localhost:5173").unwrap();
         assert_eq!(
             p.admit(&head),
-            Ok(Admission::Route { route: Route::Dispatch, cors: Some(cors.clone()) })
+            Ok(Admission::Route {
+                route: Route::Dispatch,
+                cors: Some(cors.clone())
+            })
         );
 
         // Its preflight is answered; a preflight from anyone else is not.
@@ -485,7 +529,10 @@ mod tests {
         preflight.origin = Some("https://evil.example".into());
         assert_eq!(p.admit(&preflight).unwrap_err().code(), "forbidden_origin");
         preflight.origin = None;
-        assert_eq!(p.admit(&preflight).unwrap_err().code(), "method_not_allowed");
+        assert_eq!(
+            p.admit(&preflight).unwrap_err().code(),
+            "method_not_allowed"
+        );
     }
 
     #[test]
@@ -496,11 +543,20 @@ mod tests {
             head.content_type = Some(ok.into());
             assert!(p.admit(&head).is_ok(), "{ok}");
         }
-        for bad in [None, Some("text/plain"), Some("application/x-www-form-urlencoded"), Some("application/jsonx")] {
+        for bad in [
+            None,
+            Some("text/plain"),
+            Some("application/x-www-form-urlencoded"),
+            Some("application/jsonx"),
+        ] {
             let mut head = post_dispatch();
             head.content_type = bad.map(str::to_string);
             let err = p.admit(&head).unwrap_err();
-            assert_eq!((err.status(), err.code()), (415, "unsupported_media_type"), "{bad:?}");
+            assert_eq!(
+                (err.status(), err.code()),
+                (415, "unsupported_media_type"),
+                "{bad:?}"
+            );
         }
         let mut head = post_dispatch();
         head.content_length = Some(MAX_BODY_BYTES + 1);
@@ -532,11 +588,15 @@ mod tests {
         assert_eq!(req.payload, serde_json::Value::Null);
         assert_eq!(req.sender, None);
 
-        let req = parse_dispatch(br#"{"action":"Counter:increment","payload":{"by":2},"sender":"n7"}"#)
-            .unwrap();
+        let req =
+            parse_dispatch(br#"{"action":"Counter:increment","payload":{"by":2},"sender":"n7"}"#)
+                .unwrap();
         assert_eq!(
             req.target,
-            ActionTarget::Scoped { scope: "counter".into(), action: "increment".into() }
+            ActionTarget::Scoped {
+                scope: "counter".into(),
+                action: "increment".into()
+            }
         );
         assert_eq!(req.payload, json!({ "by": 2 }));
         assert_eq!(req.sender.as_deref(), Some("n7"));
@@ -547,9 +607,20 @@ mod tests {
 
     #[test]
     fn malformed_dispatch_bodies_are_400s() {
-        for bad in [&b"{not json"[..], b"", b"[]", br#"{"payload":{}}"#, br#"{"action":7}"#] {
+        for bad in [
+            &b"{not json"[..],
+            b"",
+            b"[]",
+            br#"{"payload":{}}"#,
+            br#"{"action":7}"#,
+        ] {
             let err = parse_dispatch(bad).unwrap_err();
-            assert_eq!((err.status(), err.code()), (400, "invalid_json"), "{:?}", String::from_utf8_lossy(bad));
+            assert_eq!(
+                (err.status(), err.code()),
+                (400, "invalid_json"),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
         }
         let err = parse_dispatch(br#"{"action":""}"#).unwrap_err();
         assert_eq!((err.status(), err.code()), (400, "invalid_request"));
@@ -557,9 +628,23 @@ mod tests {
 
     #[test]
     fn origins_are_normalised_and_validated() {
-        assert_eq!(Origin::parse("HTTP://LocalHost:5173/").unwrap().as_str(), "http://localhost:5173");
-        assert_eq!(Origin::parse("https://app.example").unwrap().as_str(), "https://app.example");
-        for bad in ["localhost:5173", "http://", "http://a/b", "ftp://a", "null", "http://a b", "http://u@h"] {
+        assert_eq!(
+            Origin::parse("HTTP://LocalHost:5173/").unwrap().as_str(),
+            "http://localhost:5173"
+        );
+        assert_eq!(
+            Origin::parse("https://app.example").unwrap().as_str(),
+            "https://app.example"
+        );
+        for bad in [
+            "localhost:5173",
+            "http://",
+            "http://a/b",
+            "ftp://a",
+            "null",
+            "http://a b",
+            "http://u@h",
+        ] {
             assert!(Origin::parse(bad).is_err(), "{bad}");
         }
     }

@@ -244,7 +244,9 @@ where
             "--actions" => {
                 let list = split_list(&value("a comma-separated list")?);
                 if list.is_empty() {
-                    return Err(RuntimeError::usage("--actions needs at least one action name"));
+                    return Err(RuntimeError::usage(
+                        "--actions needs at least one action name",
+                    ));
                 }
                 actions = ActionSource::Override(list);
                 module_only.push("--actions");
@@ -335,10 +337,14 @@ where
 
     let source = match (wasm, app) {
         (Some(_), Some(_)) => {
-            return Err(RuntimeError::usage("pass either <module.wasm> or --app, not both"));
+            return Err(RuntimeError::usage(
+                "pass either <module.wasm> or --app, not both",
+            ));
         }
         (None, None) => {
-            return Err(RuntimeError::usage("missing <module.wasm> (or --app MANIFEST)"));
+            return Err(RuntimeError::usage(
+                "missing <module.wasm> (or --app MANIFEST)",
+            ));
         }
         (None, Some(manifest)) => {
             if let Some(flag) = module_only.first() {
@@ -351,12 +357,22 @@ where
         }
         (Some(wasm), None) => {
             let scope = resolve_scope(scope.as_deref(), &wasm)?;
-            Source::Module(ModuleSource { wasm, scope, ui, actions, grants })
+            Source::Module(ModuleSource {
+                wasm,
+                scope,
+                ui,
+                actions,
+                grants,
+            })
         }
     };
 
     let mode = match serve {
-        Some(port) => Mode::Serve { port, allow_origins, body_timeout },
+        Some(port) => Mode::Serve {
+            port,
+            allow_origins,
+            body_timeout,
+        },
         None => {
             if !allow_origins.is_empty() {
                 return Err(RuntimeError::usage("--allow-origin requires --serve"));
@@ -368,7 +384,13 @@ where
         }
     };
 
-    Ok(Command::Run(Box::new(Options { source, mode, data_dir, call_timeout, cache_dir })))
+    Ok(Command::Run(Box::new(Options {
+        source,
+        mode,
+        data_dir,
+        call_timeout,
+        cache_dir,
+    })))
 }
 
 fn split_list(raw: &str) -> Vec<String> {
@@ -392,13 +414,19 @@ fn parse_storage_grant(name: &str) -> Result<StorageScope, RuntimeError> {
 }
 
 /// The module's scope: `--scope` if given, else the `.wasm` file stem.
-fn resolve_scope(explicit: Option<&str>, wasm: &std::path::Path) -> Result<ScopeName, RuntimeError> {
+fn resolve_scope(
+    explicit: Option<&str>,
+    wasm: &std::path::Path,
+) -> Result<ScopeName, RuntimeError> {
     match explicit {
         Some(name) => {
             ScopeName::new(name).map_err(|e| RuntimeError::usage(format!("--scope: {e}")))
         }
         None => {
-            let stem = wasm.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
+            let stem = wasm
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("module");
             ScopeName::new(stem).map_err(|e| {
                 RuntimeError::usage(format!(
                     "cannot derive a scope name from {}: {e}; pass --scope NAME",
@@ -435,7 +463,9 @@ mod tests {
     #[test]
     fn single_module_defaults_are_least_privilege() {
         let o = options(&["dir/Counter_Module.wasm"]);
-        let Source::Module(m) = &o.source else { panic!("module source") };
+        let Source::Module(m) = &o.source else {
+            panic!("module source")
+        };
         assert_eq!(m.scope.as_str(), "counter_module", "file stem, lowercased");
         assert_eq!(m.actions, ActionSource::Discover);
         assert_eq!(m.grants, Grants::default());
@@ -447,46 +477,96 @@ mod tests {
 
     #[test]
     fn grant_flags_build_the_manifest() {
-        let o = options(&["m.wasm", "--grant-http", "--grant-storage", "app, cloud,app"]);
-        let Source::Module(m) = &o.source else { panic!("module source") };
+        let o = options(&[
+            "m.wasm",
+            "--grant-http",
+            "--grant-storage",
+            "app, cloud,app",
+        ]);
+        let Source::Module(m) = &o.source else {
+            panic!("module source")
+        };
         assert!(m.grants.http);
-        assert_eq!(m.grants.storage, vec![StorageScope::App, StorageScope::Cloud]);
+        assert_eq!(
+            m.grants.storage,
+            vec![StorageScope::App, StorageScope::Cloud]
+        );
 
         let o = options(&["m.wasm", "--grant-all"]);
-        let Source::Module(m) = &o.source else { panic!("module source") };
+        let Source::Module(m) = &o.source else {
+            panic!("module source")
+        };
         assert_eq!(m.grants, Grants::all());
 
-        assert!(usage_error(&["m.wasm", "--grant-storage", "disk"]).contains("unknown storage scope"));
+        assert!(
+            usage_error(&["m.wasm", "--grant-storage", "disk"]).contains("unknown storage scope")
+        );
 
         let o = options(&[
-            "m.wasm", "--grant-http-host", "API.example.com", "--grant-http",
-            "--grant-http-host", "*.example.com:8443", "--grant-http-host", "api.example.com",
+            "m.wasm",
+            "--grant-http-host",
+            "API.example.com",
+            "--grant-http",
+            "--grant-http-host",
+            "*.example.com:8443",
+            "--grant-http-host",
+            "api.example.com",
         ]);
-        let Source::Module(m) = &o.source else { panic!("module") };
-        let hosts: Vec<String> = m.grants.http_hosts.iter().map(ToString::to_string).collect();
+        let Source::Module(m) = &o.source else {
+            panic!("module")
+        };
+        let hosts: Vec<String> = m
+            .grants
+            .http_hosts
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         assert_eq!(hosts, ["api.example.com", "*.example.com:8443"]);
         let manifest = m.grants.to_manifest(&m.scope);
-        assert_eq!(manifest.http_grant(), HttpGrant::Hosts(m.grants.http_hosts.clone()));
+        assert_eq!(
+            manifest.http_grant(),
+            HttpGrant::Hosts(m.grants.http_hosts.clone())
+        );
 
         // `--grant-all` keeps an allowlist given before or after it.
         let o = options(&["m.wasm", "--grant-http-host", "a.test", "--grant-all"]);
-        let Source::Module(m) = &o.source else { panic!("module") };
+        let Source::Module(m) = &o.source else {
+            panic!("module")
+        };
         assert!(m.grants.http && m.grants.http_hosts.len() == 1);
 
         let e = usage_error(&["m.wasm", "--grant-http-host", "a.test"]);
         assert!(e.contains("pass --grant-http"), "{e}");
-        let e = usage_error(&["m.wasm", "--grant-http", "--grant-http-host", "https://a.test/x"]);
-        assert!(e.contains("--grant-http-host") && e.contains("drop the scheme"), "{e}");
+        let e = usage_error(&[
+            "m.wasm",
+            "--grant-http",
+            "--grant-http-host",
+            "https://a.test/x",
+        ]);
+        assert!(
+            e.contains("--grant-http-host") && e.contains("drop the scheme"),
+            "{e}"
+        );
         assert!(usage_error(&["m.wasm", "--grant-http-host"]).contains("needs a host pattern"));
     }
 
     #[test]
     fn serve_carries_its_origins() {
         let o = options(&[
-            "m.wasm", "--serve", "8080", "--allow-origin", "http://localhost:5173",
-            "--allow-origin", "http://LOCALHOST:5173",
+            "m.wasm",
+            "--serve",
+            "8080",
+            "--allow-origin",
+            "http://localhost:5173",
+            "--allow-origin",
+            "http://LOCALHOST:5173",
         ]);
-        let Mode::Serve { port, allow_origins, body_timeout } = &o.mode else {
+        let Mode::Serve {
+            port,
+            allow_origins,
+            body_timeout,
+        } = &o.mode
+        else {
             panic!("serve mode")
         };
         assert_eq!(*port, 8080);
@@ -498,19 +578,36 @@ mod tests {
     #[test]
     fn cache_dir_and_request_timeout_are_opt_in() {
         let o = options(&["m.wasm", "--data-dir", "d"]);
-        assert_eq!(o.cache_dir, None, "--data-dir does not imply a compilation cache");
-        let o = options(&["--app", "app.json", "--cache-dir", "/tmp/c", "--serve", "0",
-            "--request-timeout-ms", "250"]);
+        assert_eq!(
+            o.cache_dir, None,
+            "--data-dir does not imply a compilation cache"
+        );
+        let o = options(&[
+            "--app",
+            "app.json",
+            "--cache-dir",
+            "/tmp/c",
+            "--serve",
+            "0",
+            "--request-timeout-ms",
+            "250",
+        ]);
         assert_eq!(o.cache_dir, Some(PathBuf::from("/tmp/c")));
-        let Mode::Serve { body_timeout, .. } = &o.mode else { panic!("serve mode") };
+        let Mode::Serve { body_timeout, .. } = &o.mode else {
+            panic!("serve mode")
+        };
         assert_eq!(*body_timeout, Some(Duration::from_millis(250)));
 
         assert!(usage_error(&["m.wasm", "--cache-dir"]).contains("--cache-dir needs a directory"));
         assert!(usage_error(&["m.wasm", "--request-timeout-ms", "5"]).contains("requires --serve"));
-        assert!(usage_error(&["m.wasm", "--serve", "1", "--request-timeout-ms", "0"])
-            .contains("--request-timeout-ms: `0` is not a positive"));
-        assert!(usage_error(&["m.wasm", "--serve", "1", "--request-timeout-ms", "soon"])
-            .contains("--request-timeout-ms"));
+        assert!(
+            usage_error(&["m.wasm", "--serve", "1", "--request-timeout-ms", "0"])
+                .contains("--request-timeout-ms: `0` is not a positive")
+        );
+        assert!(
+            usage_error(&["m.wasm", "--serve", "1", "--request-timeout-ms", "soon"])
+                .contains("--request-timeout-ms")
+        );
     }
 
     #[test]
@@ -525,9 +622,12 @@ mod tests {
         assert!(usage_error(&["a.wasm", "--serve"]).contains("--serve needs a port"));
         assert!(usage_error(&["a.wasm", "--serve", "http"]).contains("not a port number"));
         assert!(usage_error(&["a.wasm", "--frob"]).contains("unknown flag"));
-        assert!(usage_error(&["a.wasm", "--allow-origin", "http://x.test"]).contains("requires --serve"));
-        assert!(usage_error(&["a.wasm", "--serve", "1", "--allow-origin", "x.test/path"])
-            .contains("--allow-origin"));
+        assert!(usage_error(&["a.wasm", "--allow-origin", "http://x.test"])
+            .contains("requires --serve"));
+        assert!(
+            usage_error(&["a.wasm", "--serve", "1", "--allow-origin", "x.test/path"])
+                .contains("--allow-origin")
+        );
         assert!(usage_error(&["a.wasm", "--call-timeout-ms", "0"]).contains("positive"));
         assert!(usage_error(&["a.wasm", "--scope", "a:b"]).contains("--scope"));
         assert!(usage_error(&["a:b.wasm"]).contains("pass --scope"));
@@ -536,9 +636,19 @@ mod tests {
     #[test]
     fn app_mode_refuses_single_module_flags() {
         let o = options(&["--app", "app.json", "--serve", "9", "--data-dir", "d"]);
-        assert_eq!(o.source, Source::App { manifest: PathBuf::from("app.json") });
+        assert_eq!(
+            o.source,
+            Source::App {
+                manifest: PathBuf::from("app.json")
+            }
+        );
         assert_eq!(o.data_dir, Some(PathBuf::from("d")));
-        for flag in [&["--grant-http"][..], &["--ui", "x.hypen"], &["--scope", "s"], &["--actions", "a"]] {
+        for flag in [
+            &["--grant-http"][..],
+            &["--ui", "x.hypen"],
+            &["--scope", "s"],
+            &["--actions", "a"],
+        ] {
             let mut args = vec!["--app", "app.json"];
             args.extend_from_slice(flag);
             assert!(usage_error(&args).contains("with --app"), "{flag:?}");
@@ -548,8 +658,13 @@ mod tests {
     #[test]
     fn actions_override_and_timeout_parse() {
         let o = options(&["m.wasm", "--actions", "a, b", "--call-timeout-ms", "250"]);
-        let Source::Module(m) = &o.source else { panic!("module source") };
-        assert_eq!(m.actions, ActionSource::Override(vec!["a".into(), "b".into()]));
+        let Source::Module(m) = &o.source else {
+            panic!("module source")
+        };
+        assert_eq!(
+            m.actions,
+            ActionSource::Override(vec!["a".into(), "b".into()])
+        );
         assert_eq!(o.call_timeout, Some(Duration::from_millis(250)));
     }
 }

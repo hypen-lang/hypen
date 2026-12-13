@@ -97,7 +97,10 @@ mod tests {
     #[test]
     fn scope_names_are_lowercased() {
         assert_eq!(ScopeName::new("Counter").unwrap().as_str(), "counter");
-        assert_eq!(ComponentName::new("Counter").unwrap().scope().as_str(), "counter");
+        assert_eq!(
+            ComponentName::new("Counter").unwrap().scope().as_str(),
+            "counter"
+        );
         assert_eq!(ComponentName::new("Counter").unwrap().as_str(), "Counter");
     }
 
@@ -105,13 +108,19 @@ mod tests {
     fn unaddressable_names_are_rejected() {
         assert_eq!(ScopeName::new(""), Err(NameError::Empty));
         assert_eq!(ScopeName::new("a:b"), Err(NameError::Colon("a:b".into())));
-        assert_eq!(ScopeName::new("a b"), Err(NameError::Whitespace("a b".into())));
+        assert_eq!(
+            ScopeName::new("a b"),
+            Err(NameError::Whitespace("a b".into()))
+        );
         assert_eq!(
             ComponentName::new("__hypen_dispatch"),
             Err(NameError::Reserved("__hypen_dispatch".into()))
         );
         // The reserved prefix is matched case-insensitively: the scope is the
         // lowercased name.
-        assert!(matches!(ComponentName::new("__HYPEN_x"), Err(NameError::Reserved(_))));
+        assert!(matches!(
+            ComponentName::new("__HYPEN_x"),
+            Err(NameError::Reserved(_))
+        ));
     }
 }

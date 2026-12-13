@@ -53,7 +53,9 @@ impl ScopeAliases {
 
     /// `(name, scope)` pairs, ordered by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(name, scope)| (name.as_str(), scope.as_str()))
+        self.0
+            .iter()
+            .map(|(name, scope)| (name.as_str(), scope.as_str()))
     }
 }
 
@@ -75,12 +77,17 @@ mod tests {
     fn aliases_are_a_json_object_and_absent_means_none() {
         let aliases: ScopeAliases = serde_json::from_str(r#"{"cart":"acme__cart"}"#).unwrap();
         assert_eq!(aliases.iter().collect::<Vec<_>>(), [("cart", "acme__cart")]);
-        assert_eq!(serde_json::to_string(&aliases).unwrap(), r#"{"cart":"acme__cart"}"#);
+        assert_eq!(
+            serde_json::to_string(&aliases).unwrap(),
+            r#"{"cart":"acme__cart"}"#
+        );
 
         let manifest: crate::module_host::ModuleManifest =
             serde_json::from_str(r#"{"name":"m","reads":["cart"]}"#).unwrap();
         assert!(manifest.aliases.is_empty());
         // A manifest without aliases serializes as it always did.
-        assert!(!serde_json::to_string(&manifest).unwrap().contains("aliases"));
+        assert!(!serde_json::to_string(&manifest)
+            .unwrap()
+            .contains("aliases"));
     }
 }

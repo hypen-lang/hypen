@@ -168,7 +168,13 @@ fn engine_with(specs: Vec<Spec>) -> (Engine, Log) {
         if let Some(reducer) = spec.reducer {
             reducers.insert(index as u64, reducer);
         }
-        wiring.push((index as u64, spec.scope, spec.actions, spec.grants, spec.state));
+        wiring.push((
+            index as u64,
+            spec.scope,
+            spec.actions,
+            spec.grants,
+            spec.state,
+        ));
     }
     let mut engine = Engine::new();
     engine.set_module_host(Box::new(ScriptHost {
@@ -285,11 +291,17 @@ fn emit_cannot_forge_renderer_envelopes() {
 fn emit_stays_in_the_emitting_scope_even_when_a_sibling_shares_the_name() {
     let (mut engine, log) = engine_with(vec![
         spec("a", &["go", "x"]).reducer(|call| {
-            Ok(if call.action == "go" { emit(&["x"]) } else { ReducerOutput::default() })
+            Ok(if call.action == "go" {
+                emit(&["x"])
+            } else {
+                ReducerOutput::default()
+            })
         }),
         spec("b", &["x"]).reducer(counter()),
     ]);
-    engine.dispatch_module_action("a", "go", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "go", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log), vec![(0, "go".into()), (0, "x".into())]);
 }
 
@@ -315,7 +327,9 @@ fn cross_dispatch_with_a_grant_reaches_exactly_the_granted_target() {
         spec("b", &["x"]).reducer(counter()),
         spec("c", &["x"]).reducer(counter()),
     ]);
-    engine.dispatch_module_action("a", "go", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "go", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log), vec![(0, "go".into()), (1, "x".into())]);
     assert_eq!(engine.get_module_state("b").unwrap(), &json!({ "n": 1 }));
 }
@@ -362,25 +376,31 @@ fn subscribe_needs_the_reads_grant_and_notifies_only_the_subscriber() {
                 ..Default::default()
             })
         }),
-        spec("ok", &["watch", "changed"]).grants(&["t"], &[]).reducer(|call| {
-            Ok(match call.action.as_str() {
-                "watch" => ReducerOutput {
-                    subscribe_requests: vec![subscribe("T", "n", "changed")],
-                    ..Default::default()
-                },
-                _ => ReducerOutput::default(),
-            })
-        }),
+        spec("ok", &["watch", "changed"])
+            .grants(&["t"], &[])
+            .reducer(|call| {
+                Ok(match call.action.as_str() {
+                    "watch" => ReducerOutput {
+                        subscribe_requests: vec![subscribe("T", "n", "changed")],
+                        ..Default::default()
+                    },
+                    _ => ReducerOutput::default(),
+                })
+            }),
         spec("t", &["bump"]).reducer(counter()),
     ]);
     let refused = module_error(engine.dispatch_module_action("nosy", "watch", Value::Null));
     assert!(refused.contains("no `reads` grant"), "{refused}");
     let refused = module_error(engine.dispatch_module_action("sly", "watch", Value::Null));
     assert!(refused.contains("on_change"), "{refused}");
-    engine.dispatch_module_action("ok", "watch", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("ok", "watch", Value::Null)
+        .unwrap();
 
     log.lock().unwrap().clear();
-    engine.dispatch_module_action("t", "bump", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("t", "bump", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log), vec![(3, "bump".into()), (2, "changed".into())]);
 }
 
@@ -388,20 +408,33 @@ fn subscribe_needs_the_reads_grant_and_notifies_only_the_subscriber() {
 
 #[test]
 fn a_module_exporting_no_actions_still_has_an_instance_and_a_lifecycle() {
-    let (mut engine, log) = engine_with(vec![spec("quiet", &[])
-        .reducer(|call| Ok(with_state(json!({ "last": call.action }))))]);
-    assert_eq!(engine.module_instance_id("Quiet"), Some(ModuleInstanceId(0)));
+    let (mut engine, log) = engine_with(vec![
+        spec("quiet", &[]).reducer(|call| Ok(with_state(json!({ "last": call.action }))))
+    ]);
+    assert_eq!(
+        engine.module_instance_id("Quiet"),
+        Some(ModuleInstanceId(0))
+    );
 
     engine.activate_module("quiet").unwrap();
-    assert_eq!(engine.get_module_state("quiet").unwrap(), &json!({ "last": ACTIVATED }));
+    assert_eq!(
+        engine.get_module_state("quiet").unwrap(),
+        &json!({ "last": ACTIVATED })
+    );
     engine.deactivate_module("quiet").unwrap();
-    assert_eq!(engine.get_module_state("quiet").unwrap(), &json!({ "last": DEACTIVATED }));
+    assert_eq!(
+        engine.get_module_state("quiet").unwrap(),
+        &json!({ "last": DEACTIVATED })
+    );
 
     // Hot reload can find — and replace — the old instance.
     engine
         .rewire_module_instance("quiet", ModuleInstanceId(7), vec![], ModuleGrants::none())
         .unwrap();
-    assert_eq!(engine.module_instance_id("quiet"), Some(ModuleInstanceId(7)));
+    assert_eq!(
+        engine.module_instance_id("quiet"),
+        Some(ModuleInstanceId(7))
+    );
 
     engine.destroy_module("quiet").unwrap();
     assert_eq!(
@@ -419,13 +452,19 @@ fn a_module_exporting_no_actions_still_has_an_instance_and_a_lifecycle() {
 fn wildcard_scope_accepts_any_action_name() {
     let (mut engine, log) = engine_with(vec![
         spec("any", &["*"]).reducer(|call| {
-            Ok(if call.action == "first" { emit(&["made-up"]) } else { ReducerOutput::default() })
+            Ok(if call.action == "first" {
+                emit(&["made-up"])
+            } else {
+                ReducerOutput::default()
+            })
         }),
         spec("strict", &["only"]),
     ]);
     // Trusted API, a follow-up emit, a scoped wire name, and a bare name the
     // wildcard scope is the sole candidate for.
-    engine.dispatch_module_action("any", "first", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("any", "first", Value::Null)
+        .unwrap();
     engine
         .dispatch_action(Action::new("__hypen_scoped:any:whatever"))
         .unwrap();
@@ -522,8 +561,12 @@ fn a_reducer_that_emits_two_actions_to_itself_stops_at_the_budget() {
 #[test]
 fn a_ping_pong_cycle_stops_at_the_depth_cap() {
     let (mut engine, log) = engine_with(vec![
-        spec("a", &["ping"]).grants(&[], &["b"]).reducer(|_| Ok(cross("b", "pong"))),
-        spec("b", &["pong"]).grants(&[], &["a"]).reducer(|_| Ok(cross("a", "ping"))),
+        spec("a", &["ping"])
+            .grants(&[], &["b"])
+            .reducer(|_| Ok(cross("b", "pong"))),
+        spec("b", &["pong"])
+            .grants(&[], &["a"])
+            .reducer(|_| Ok(cross("a", "ping"))),
     ]);
     let message = module_error(engine.dispatch_module_action("a", "ping", Value::Null));
     assert!(message.contains("depth cap"), "{message}");
@@ -533,20 +576,24 @@ fn a_ping_pong_cycle_stops_at_the_depth_cap() {
 #[test]
 fn follow_ups_run_breadth_first_in_emission_order() {
     let (mut engine, log) = engine_with(vec![
-        spec("a", &["go", "e1", "e2", "e1a"]).grants(&[], &["b"]).reducer(|call| {
-            Ok(match call.action.as_str() {
-                "go" => ReducerOutput {
-                    emit: vec![action("e1"), action("e2")],
-                    cross_dispatch: vec![("b".into(), action("x"))],
-                    ..Default::default()
-                },
-                "e1" => emit(&["e1a"]),
-                _ => ReducerOutput::default(),
-            })
-        }),
+        spec("a", &["go", "e1", "e2", "e1a"])
+            .grants(&[], &["b"])
+            .reducer(|call| {
+                Ok(match call.action.as_str() {
+                    "go" => ReducerOutput {
+                        emit: vec![action("e1"), action("e2")],
+                        cross_dispatch: vec![("b".into(), action("x"))],
+                        ..Default::default()
+                    },
+                    "e1" => emit(&["e1a"]),
+                    _ => ReducerOutput::default(),
+                })
+            }),
         spec("b", &["x"]),
     ]);
-    engine.dispatch_module_action("a", "go", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "go", Value::Null)
+        .unwrap();
     assert_eq!(
         calls(&log),
         vec![
@@ -572,31 +619,44 @@ fn a_failed_follow_up_blocks_neither_siblings_nor_subscriptions() {
         }
     };
     let (mut engine, log) = engine_with(vec![
-        spec("src", &["bump", "bad", "late", "noted"]).grants(&["w2"], &[]).reducer(|call| {
-            Ok(match call.action.as_str() {
-                // State change + a subscription + a failing emit, an unknown
-                // emit, and a good emit — all in one output.
-                "bump" => ReducerOutput {
-                    state: Some(br#"{"n":1}"#.to_vec()),
-                    emit: vec![action("bad"), action("nope"), action("late")],
-                    subscribe_requests: vec![subscribe("w2", "seen", "noted")],
-                    ..Default::default()
-                },
-                "bad" => return Err(HostError::ModuleError("bad failed".into())),
-                _ => ReducerOutput::default(),
-            })
-        }),
-        spec("w1", &["watch", "changed"]).grants(&["src"], &[]).reducer(watcher(true)),
-        spec("w2", &["watch", "changed"]).grants(&["src"], &[]).reducer(watcher(false)),
+        spec("src", &["bump", "bad", "late", "noted"])
+            .grants(&["w2"], &[])
+            .reducer(|call| {
+                Ok(match call.action.as_str() {
+                    // State change + a subscription + a failing emit, an unknown
+                    // emit, and a good emit — all in one output.
+                    "bump" => ReducerOutput {
+                        state: Some(br#"{"n":1}"#.to_vec()),
+                        emit: vec![action("bad"), action("nope"), action("late")],
+                        subscribe_requests: vec![subscribe("w2", "seen", "noted")],
+                        ..Default::default()
+                    },
+                    "bad" => return Err(HostError::ModuleError("bad failed".into())),
+                    _ => ReducerOutput::default(),
+                })
+            }),
+        spec("w1", &["watch", "changed"])
+            .grants(&["src"], &[])
+            .reducer(watcher(true)),
+        spec("w2", &["watch", "changed"])
+            .grants(&["src"], &[])
+            .reducer(watcher(false)),
     ]);
-    engine.dispatch_module_action("w1", "watch", Value::Null).unwrap();
-    engine.dispatch_module_action("w2", "watch", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("w1", "watch", Value::Null)
+        .unwrap();
+    engine
+        .dispatch_module_action("w2", "watch", Value::Null)
+        .unwrap();
     log.lock().unwrap().clear();
 
     let message = module_error(engine.dispatch_module_action("src", "bump", Value::Null));
     assert!(message.contains("3 failure(s)"), "{message}");
     for expected in ["bad failed", "'nope' refused", "boom"] {
-        assert!(message.contains(expected), "missing {expected:?} in {message}");
+        assert!(
+            message.contains(expected),
+            "missing {expected:?} in {message}"
+        );
     }
 
     // Everything that could run did, in queue order; `src`'s own subscription
@@ -615,7 +675,10 @@ fn a_failed_follow_up_blocks_neither_siblings_nor_subscriptions() {
     );
     // The root's state stays applied, and the healthy subscriber saw it.
     assert_eq!(engine.get_module_state("src").unwrap(), &json!({ "n": 1 }));
-    assert_eq!(engine.get_module_state("w2").unwrap(), &json!({ "seen": 1 }));
+    assert_eq!(
+        engine.get_module_state("w2").unwrap(),
+        &json!({ "seen": 1 })
+    );
 }
 
 #[test]
@@ -640,22 +703,41 @@ fn a_failing_root_action_applies_nothing() {
         })]);
     engine.set_effect_handler(move |_, _| *sink.lock().unwrap() += 1);
 
-    let err = engine.dispatch_module_action("a", "trap", Value::Null).unwrap_err();
+    let err = engine
+        .dispatch_module_action("a", "trap", Value::Null)
+        .unwrap_err();
     assert!(matches!(err, EngineError::ModuleError(_)), "{err}");
     for bad in ["array", "garbage"] {
-        let err = engine.dispatch_module_action("a", bad, Value::Null).unwrap_err();
+        let err = engine
+            .dispatch_module_action("a", bad, Value::Null)
+            .unwrap_err();
         assert!(matches!(err, EngineError::StateError(_)), "{bad}: {err}");
     }
-    let err = engine.dispatch_module_action("a", "unknown", Value::Null).unwrap_err();
+    let err = engine
+        .dispatch_module_action("a", "unknown", Value::Null)
+        .unwrap_err();
     assert!(matches!(err, EngineError::ActionNotFound(_)), "{err}");
-    let err = engine.dispatch_module_action("ghost", "x", Value::Null).unwrap_err();
+    let err = engine
+        .dispatch_module_action("ghost", "x", Value::Null)
+        .unwrap_err();
     assert!(matches!(err, EngineError::ActionNotFound(_)), "{err}");
 
-    assert_eq!(engine.get_module_state("a").unwrap(), &json!({ "keep": true }));
-    assert_eq!(*effects.lock().unwrap(), 0, "no effect of a rejected output runs");
+    assert_eq!(
+        engine.get_module_state("a").unwrap(),
+        &json!({ "keep": true })
+    );
+    assert_eq!(
+        *effects.lock().unwrap(),
+        0,
+        "no effect of a rejected output runs"
+    );
     assert_eq!(
         calls(&log),
-        vec![(0, "trap".into()), (0, "array".into()), (0, "garbage".into())],
+        vec![
+            (0, "trap".into()),
+            (0, "array".into()),
+            (0, "garbage".into())
+        ],
         "no follow-up of a rejected output runs"
     );
 }
@@ -685,10 +767,16 @@ fn lifecycle_outputs_fold_through_the_same_cascade() {
     let message = module_error(engine.activate_module("a"));
     assert!(message.contains("b:x"), "{message}");
     assert_eq!(calls(&log), vec![(0, ACTIVATED.into()), (0, "boot".into())]);
-    assert_eq!(engine.get_module_state("a").unwrap(), &json!({ "active": true }));
+    assert_eq!(
+        engine.get_module_state("a").unwrap(),
+        &json!({ "active": true })
+    );
 
     engine.deactivate_module("a").unwrap();
-    assert_eq!(engine.get_module_state("a").unwrap(), &json!({ "active": false }));
+    assert_eq!(
+        engine.get_module_state("a").unwrap(),
+        &json!({ "active": false })
+    );
     assert_eq!(engine.get_module_state("b").unwrap(), &json!({ "n": 1 }));
 
     // Unknown scopes are a no-op, as before.
@@ -701,15 +789,27 @@ fn lifecycle_outputs_fold_through_the_same_cascade() {
 /// Drive `initial -> returned` through a reducer and return the engine's copy.
 fn state_after(initial: Value, returned: Value) -> Value {
     let next = returned.clone();
-    let (mut engine, log) = engine_with(vec![spec("m", &["set", "echo"])
-        .state(initial)
-        .reducer(move |call| {
-            Ok(if call.action == "set" { with_state(next.clone()) } else { ReducerOutput::default() })
-        })]);
-    engine.dispatch_module_action("m", "set", Value::Null).unwrap();
+    let (mut engine, log) = engine_with(vec![spec("m", &["set", "echo"]).state(initial).reducer(
+        move |call| {
+            Ok(if call.action == "set" {
+                with_state(next.clone())
+            } else {
+                ReducerOutput::default()
+            })
+        },
+    )]);
+    engine
+        .dispatch_module_action("m", "set", Value::Null)
+        .unwrap();
     // The next dispatch is fed exactly that state, too.
-    engine.dispatch_module_action("m", "echo", Value::Null).unwrap();
-    assert_eq!(log.lock().unwrap()[1].state, returned, "state fed to the next dispatch");
+    engine
+        .dispatch_module_action("m", "echo", Value::Null)
+        .unwrap();
+    assert_eq!(
+        log.lock().unwrap()[1].state,
+        returned,
+        "state fed to the next dispatch"
+    );
     engine.get_module_state("m").unwrap().clone()
 }
 
@@ -723,13 +823,21 @@ fn engine_state_equals_the_state_the_reducer_returned() {
             json!({ "user": { "name": "x", "tmp": { "deep": [1] } } }),
             json!({ "user": { "name": "x" } }),
         ),
-        ("array shrink", json!({ "items": [1, 2, 3, 4] }), json!({ "items": [1] })),
+        (
+            "array shrink",
+            json!({ "items": [1, 2, 3, 4] }),
+            json!({ "items": [1] }),
+        ),
         (
             "nested array shrink",
             json!({ "rows": [{ "tags": ["a", "b"] }, { "tags": ["c"] }] }),
             json!({ "rows": [{ "tags": [] }] }),
         ),
-        ("array to empty", json!({ "items": [1, 2] }), json!({ "items": [] })),
+        (
+            "array to empty",
+            json!({ "items": [1, 2] }),
+            json!({ "items": [] }),
+        ),
         (
             "key containing a dot",
             json!({ "a": { "b": 1 } }),
@@ -740,17 +848,33 @@ fn engine_state_equals_the_state_the_reducer_returned() {
             json!({ "a.b": 1, "c.d": 2, "nested": { "e.f": 3, "": 0 } }),
             json!({ "a.b": 9, "nested": { "": 1 } }),
         ),
-        ("empty object", json!({ "a": 1, "b": { "c": 2 } }), json!({})),
-        ("from empty object", json!({}), json!({ "a": null, "b": [] })),
+        (
+            "empty object",
+            json!({ "a": 1, "b": { "c": 2 } }),
+            json!({}),
+        ),
+        (
+            "from empty object",
+            json!({}),
+            json!({ "a": null, "b": [] }),
+        ),
         (
             "type changes",
             json!({ "a": { "x": 1 }, "b": [1], "c": 1, "d": null }),
             json!({ "a": [1], "b": { "0": 1 }, "c": "1", "d": {} }),
         ),
-        ("explicit null stays a key", json!({ "a": 1 }), json!({ "a": null })),
+        (
+            "explicit null stays a key",
+            json!({ "a": 1 }),
+            json!({ "a": null }),
+        ),
     ];
     for (name, initial, returned) in cases {
-        assert_eq!(state_after(initial, returned.clone()), returned, "case: {name}");
+        assert_eq!(
+            state_after(initial, returned.clone()),
+            returned,
+            "case: {name}"
+        );
     }
 }
 
@@ -777,7 +901,10 @@ fn render_texts(engine: &mut Engine, bound: &[(&str, &str)]) -> Vec<String> {
     let sink = Arc::clone(&created);
     engine.set_render_callback(move |patches: &[Patch]| {
         for patch in patches {
-            if let Patch::Create { id, element_type, .. } = patch {
+            if let Patch::Create {
+                id, element_type, ..
+            } = patch
+            {
                 if element_type == "Text" {
                     sink.lock().unwrap().push(id.to_string());
                 }
@@ -833,7 +960,9 @@ fn replacing_state_only_dirties_the_bindings_on_changed_paths() {
     });
     let touched_by = |engine: &mut Engine, action: &str| {
         touched.lock().unwrap().clear();
-        engine.dispatch_module_action("m", action, Value::Null).unwrap();
+        engine
+            .dispatch_module_action("m", action, Value::Null)
+            .unwrap();
         touched.lock().unwrap().clone()
     };
 
@@ -858,8 +987,12 @@ fn a_module_is_handed_only_the_siblings_its_reads_grant_names() {
         spec("c", &["x"]).state(json!({ "secret": "c" })),
         spec("d", &["go"]),
     ]);
-    engine.dispatch_module_action("a", "go", Value::Null).unwrap();
-    engine.dispatch_module_action("d", "go", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "go", Value::Null)
+        .unwrap();
+    engine
+        .dispatch_module_action("d", "go", Value::Null)
+        .unwrap();
     engine.activate_module("a").unwrap();
     engine.deactivate_module("a").unwrap();
 
@@ -875,11 +1008,17 @@ fn a_module_is_handed_only_the_siblings_its_reads_grant_names() {
 #[test]
 fn cached_snapshots_track_every_kind_of_state_write() {
     let (mut engine, log) = engine_with(vec![
-        spec("a", &["go"]).grants(&["b"], &[]).state(json!({ "own": 0 })),
-        spec("b", &["bump"]).state(json!({ "n": 0 })).reducer(counter()),
+        spec("a", &["go"])
+            .grants(&["b"], &[])
+            .state(json!({ "own": 0 })),
+        spec("b", &["bump"])
+            .state(json!({ "n": 0 }))
+            .reducer(counter()),
     ]);
     let seen = |engine: &mut Engine| {
-        engine.dispatch_module_action("a", "go", Value::Null).unwrap();
+        engine
+            .dispatch_module_action("a", "go", Value::Null)
+            .unwrap();
         let call = log.lock().unwrap().last().unwrap().clone();
         (call.state, call.siblings[0].1.clone())
     };
@@ -888,7 +1027,9 @@ fn cached_snapshots_track_every_kind_of_state_write() {
     assert_eq!(seen(&mut engine), (json!({ "own": 0 }), json!({ "n": 0 })));
 
     // A reducer fold on the sibling.
-    engine.dispatch_module_action("b", "bump", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("b", "bump", Value::Null)
+        .unwrap();
     assert_eq!(seen(&mut engine).1, json!({ "n": 1 }));
 
     // Engine state APIs that bypass the module host entirely.
@@ -934,9 +1075,15 @@ fn destroying_a_module_leaves_no_routes_or_subscriptions() {
     // a <-> b watch each other.
     let (mut engine, log) = engine_with(vec![watcher_spec("a", "b"), watcher_spec("b", "a")]);
     let ids = render_texts(&mut engine, &[("a", "n")]);
-    engine.dispatch_module_action("a", "watch", Value::Null).unwrap();
-    engine.dispatch_module_action("b", "watch", Value::Null).unwrap();
-    engine.dispatch_module_action("a", "bump", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "watch", Value::Null)
+        .unwrap();
+    engine
+        .dispatch_module_action("b", "watch", Value::Null)
+        .unwrap();
+    engine
+        .dispatch_module_action("a", "bump", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log).last().unwrap(), &(1, "changed".to_string()));
 
     engine.destroy_module("A").unwrap();
@@ -955,10 +1102,13 @@ fn destroying_a_module_leaves_no_routes_or_subscriptions() {
         ),
     ];
     for attempt in attempts {
-        assert!(matches!(attempt, Err(EngineError::ActionNotFound(_))), "{attempt:?}");
+        assert!(
+            matches!(attempt, Err(EngineError::ActionNotFound(_))),
+            "{attempt:?}"
+        );
     }
     engine.activate_module("a").unwrap(); // lifecycle calls are a no-op
-    // `bump` now has a single owner again, and it is not the dead instance.
+                                          // `bump` now has a single owner again, and it is not the dead instance.
     engine.dispatch_action(Action::new("bump")).unwrap();
     // a's subscription on b is gone: b changing notifies nobody.
     assert_eq!(calls(&log), vec![(1, "bump".into())]);
@@ -976,7 +1126,9 @@ fn destroying_a_module_leaves_no_routes_or_subscriptions() {
         )
         .unwrap();
     log.lock().unwrap().clear();
-    engine.dispatch_module_action("a", "bump", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "bump", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log), vec![(0, "bump".into())]);
 }
 
@@ -992,7 +1144,9 @@ fn destroy_tears_down_even_when_the_hook_fails() {
     let message = module_error(engine.destroy_module("a"));
     assert!(message.contains("teardown trapped"), "{message}");
     assert_eq!(engine.module_instance_id("a"), None);
-    assert!(engine.dispatch_module_action("a", "x", Value::Null).is_err());
+    assert!(engine
+        .dispatch_module_action("a", "x", Value::Null)
+        .is_err());
 }
 
 #[test]
@@ -1003,8 +1157,12 @@ fn rewiring_drops_the_scopes_own_subscriptions_but_keeps_its_observers() {
         // Instance 2 stands in for `a`'s reloaded build.
         spec("spare", &[]).reducer(counter()),
     ]);
-    engine.dispatch_module_action("a", "watch", Value::Null).unwrap();
-    engine.dispatch_module_action("b", "watch", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "watch", Value::Null)
+        .unwrap();
+    engine
+        .dispatch_module_action("b", "watch", Value::Null)
+        .unwrap();
 
     // Hot-reload `a` onto the new instance; its state slot is preserved.
     engine
@@ -1019,42 +1177,56 @@ fn rewiring_drops_the_scopes_own_subscriptions_but_keeps_its_observers() {
 
     // The old instance's subscription on b is gone: nothing reaches the new
     // instance through it.
-    engine.dispatch_module_action("b", "bump", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("b", "bump", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log), vec![(1, "bump".into())]);
 
     // b never reloaded and still observes `a`: that subscription is b's,
     // authorized by b's `reads` grant, keyed by scope name, and runs in b.
     log.lock().unwrap().clear();
-    engine.dispatch_module_action("a", "bump", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "bump", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log), vec![(2, "bump".into()), (1, "changed".into())]);
 }
 
 #[test]
 fn subscriptions_per_module_are_bounded_and_idempotent() {
     let (mut engine, log) = engine_with(vec![
-        spec("a", &["flood", "again", "changed"]).grants(&["b"], &[]).reducer(|call| {
-            let count = if call.action == "flood" { MAX_SUBSCRIPTIONS_PER_MODULE + 44 } else { 3 };
-            Ok(match call.action.as_str() {
-                "flood" | "again" => ReducerOutput {
-                    subscribe_requests: (0..count)
-                        .map(|i| subscribe("b", &format!("p{i}"), "changed"))
-                        .collect(),
-                    ..Default::default()
-                },
-                _ => ReducerOutput::default(),
-            })
-        }),
+        spec("a", &["flood", "again", "changed"])
+            .grants(&["b"], &[])
+            .reducer(|call| {
+                let count = if call.action == "flood" {
+                    MAX_SUBSCRIPTIONS_PER_MODULE + 44
+                } else {
+                    3
+                };
+                Ok(match call.action.as_str() {
+                    "flood" | "again" => ReducerOutput {
+                        subscribe_requests: (0..count)
+                            .map(|i| subscribe("b", &format!("p{i}"), "changed"))
+                            .collect(),
+                        ..Default::default()
+                    },
+                    _ => ReducerOutput::default(),
+                })
+            }),
         spec("b", &["set"]).reducer(|_| Ok(with_state(json!({ "p0": 1, "p300": 1, "p299": 1 })))),
     ]);
     let message = module_error(engine.dispatch_module_action("a", "flood", Value::Null));
     assert!(message.contains("44 failure(s)"), "{message}");
     assert!(message.contains("subscription limit (256)"), "{message}");
     // Re-subscribing to paths already held replaces them: no growth, no error.
-    engine.dispatch_module_action("a", "again", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("a", "again", Value::Null)
+        .unwrap();
 
     // Only held paths fire, once each (p0 held; p299/p300 were refused).
     log.lock().unwrap().clear();
-    engine.dispatch_module_action("b", "set", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("b", "set", Value::Null)
+        .unwrap();
     assert_eq!(calls(&log), vec![(1, "set".into()), (0, "changed".into())]);
 }
 
@@ -1064,25 +1236,35 @@ fn subscriptions_per_module_are_bounded_and_idempotent() {
 /// (`update_state` / `update_state_sparse`), never by a reducer.
 fn host_written(paths: &'static [&'static str]) -> (Engine, Log) {
     let (mut engine, log) = engine_with(vec![
-        spec("w", &["watch", "changed"]).grants(&["t"], &[]).reducer(move |call| {
-            Ok(match call.action.as_str() {
-                "watch" => ReducerOutput {
-                    subscribe_requests: paths.iter().map(|p| subscribe("t", p, "changed")).collect(),
-                    ..Default::default()
-                },
-                _ => ReducerOutput::default(),
-            })
-        }),
+        spec("w", &["watch", "changed"])
+            .grants(&["t"], &[])
+            .reducer(move |call| {
+                Ok(match call.action.as_str() {
+                    "watch" => ReducerOutput {
+                        subscribe_requests: paths
+                            .iter()
+                            .map(|p| subscribe("t", p, "changed"))
+                            .collect(),
+                        ..Default::default()
+                    },
+                    _ => ReducerOutput::default(),
+                })
+            }),
         spec("t", &["set"])
             .state(json!({ "user": { "name": "a", "age": 1 }, "items": [{ "t": 1 }], "n": 0 })),
     ]);
-    engine.dispatch_module_action("w", "watch", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("w", "watch", Value::Null)
+        .unwrap();
     log.lock().unwrap().clear();
     (engine, log)
 }
 
 fn notified(log: &Log) -> usize {
-    let n = calls(log).iter().filter(|(id, a)| *id == 0 && a == "changed").count();
+    let n = calls(log)
+        .iter()
+        .filter(|(id, a)| *id == 0 && a == "changed")
+        .count();
     log.lock().unwrap().clear();
     n
 }
@@ -1106,8 +1288,15 @@ fn a_host_update_on_a_watched_path_notifies_the_subscriber_once() {
 fn a_host_update_on_an_unrelated_path_does_not_notify() {
     let (mut engine, log) = host_written(&["n"]);
     engine.update_state(Some("t"), json!({ "user": { "name": "b" } }));
-    engine.update_state_sparse(Some("t"), &["items.0.t".to_string()], &json!({ "items.0.t": 9 }));
-    assert_eq!(engine.get_module_state("t").unwrap()["user"]["name"], json!("b"));
+    engine.update_state_sparse(
+        Some("t"),
+        &["items.0.t".to_string()],
+        &json!({ "items.0.t": 9 }),
+    );
+    assert_eq!(
+        engine.get_module_state("t").unwrap()["user"]["name"],
+        json!("b")
+    );
     assert_eq!(notified(&log), 0);
     // Writes to other scopes and to the primary slot never match either.
     engine.update_state(Some("w"), json!({ "n": 5 }));
@@ -1125,10 +1314,18 @@ fn a_sparse_host_update_notifies_the_subscriber() {
     );
     assert_eq!(notified(&log), 1);
     // Only the listed paths count: a value under an unlisted key is ignored.
-    engine.update_state_sparse(Some("t"), &["n".to_string()], &json!({ "n": 4, "user.name": "c" }));
+    engine.update_state_sparse(
+        Some("t"),
+        &["n".to_string()],
+        &json!({ "n": 4, "user.name": "c" }),
+    );
     assert_eq!(notified(&log), 0);
     // Unchanged value: nothing.
-    engine.update_state_sparse(Some("t"), &["user.name".to_string()], &json!({ "user.name": "b" }));
+    engine.update_state_sparse(
+        Some("t"),
+        &["user.name".to_string()],
+        &json!({ "user.name": "b" }),
+    );
     assert_eq!(notified(&log), 0);
 }
 
@@ -1143,12 +1340,24 @@ fn host_updates_match_nested_and_overlapping_paths_like_the_fold() {
     let (mut engine, log) = host_written(&["user.name"]);
     engine.update_state(Some("t"), json!({ "user": { "age": 2 } }));
     assert_eq!(notified(&log), 0, "sibling leaf: the merge keeps user.name");
-    engine.update_state_sparse(Some("t"), &["user".to_string()], &json!({ "user": { "name": "z" } }));
-    assert_eq!(notified(&log), 1, "a write at an ancestor that changes the leaf");
+    engine.update_state_sparse(
+        Some("t"),
+        &["user".to_string()],
+        &json!({ "user": { "name": "z" } }),
+    );
+    assert_eq!(
+        notified(&log),
+        1,
+        "a write at an ancestor that changes the leaf"
+    );
 
     let (mut engine, log) = host_written(&["items.0.t"]);
     engine.update_state(Some("t"), json!({ "items": [{ "t": 1 }, { "t": 2 }] }));
-    assert_eq!(notified(&log), 0, "an appended element leaves items.0 alone");
+    assert_eq!(
+        notified(&log),
+        0,
+        "an appended element leaves items.0 alone"
+    );
     engine.update_state(Some("t"), json!({ "items": [] }));
     assert_eq!(notified(&log), 1, "a shrunk array reports the array itself");
 
@@ -1179,24 +1388,28 @@ fn host_updates_without_subscriptions_never_call_the_host() {
 fn a_reducer_fold_is_not_double_notified_and_host_writes_keep_cascade_rules() {
     // `t`'s reducer writes the watched path; the fold notifies, exactly once.
     let (mut engine, log) = engine_with(vec![
-        spec("w", &["watch", "changed"]).grants(&["t"], &[]).reducer(|call| {
-            Ok(match call.action.as_str() {
-                "watch" => ReducerOutput {
-                    subscribe_requests: vec![subscribe("t", "n", "changed")],
-                    ..Default::default()
-                },
-                // The notification itself writes `w`'s state and fails a
-                // follow-up: the host write still stands, the failure is
-                // logged, not returned.
-                _ => ReducerOutput {
-                    emit: vec![action("missing")],
-                    ..with_state(json!({ "seen": call.siblings[0].1["n"].clone() }))
-                },
-            })
-        }),
+        spec("w", &["watch", "changed"])
+            .grants(&["t"], &[])
+            .reducer(|call| {
+                Ok(match call.action.as_str() {
+                    "watch" => ReducerOutput {
+                        subscribe_requests: vec![subscribe("t", "n", "changed")],
+                        ..Default::default()
+                    },
+                    // The notification itself writes `w`'s state and fails a
+                    // follow-up: the host write still stands, the failure is
+                    // logged, not returned.
+                    _ => ReducerOutput {
+                        emit: vec![action("missing")],
+                        ..with_state(json!({ "seen": call.siblings[0].1["n"].clone() }))
+                    },
+                })
+            }),
         spec("t", &["bump"]).grants(&[], &[]).reducer(counter()),
     ]);
-    engine.dispatch_module_action("w", "watch", Value::Null).unwrap();
+    engine
+        .dispatch_module_action("w", "watch", Value::Null)
+        .unwrap();
     log.lock().unwrap().clear();
 
     let message = module_error(engine.dispatch_module_action("t", "bump", Value::Null));
@@ -1211,6 +1424,8 @@ fn a_reducer_fold_is_not_double_notified_and_host_writes_keep_cascade_rules() {
 
     // The engine is not left mid-cascade: a regular dispatch still runs.
     log.lock().unwrap().clear();
-    engine.dispatch_module_action("t", "bump", Value::Null).unwrap_err();
+    engine
+        .dispatch_module_action("t", "bump", Value::Null)
+        .unwrap_err();
     assert_eq!(calls(&log), vec![(1, "bump".into()), (0, "changed".into())]);
 }

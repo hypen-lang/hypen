@@ -46,7 +46,10 @@ impl fmt::Display for RenameError {
                 from,
                 first,
                 second,
-            } => write!(f, "'{from}' is renamed twice, to '{first}' and to '{second}'"),
+            } => write!(
+                f,
+                "'{from}' is renamed twice, to '{first}' and to '{second}'"
+            ),
             RenameError::Unstable(e) => write!(f, "the rewritten template is not valid: {e}"),
         }
     }
@@ -396,7 +399,8 @@ module Cart {
     fn applicators_are_not_components_whatever_they_are_called() {
         // An applicator named like a component, in a chain and folded into a
         // block; a component named like an applicator.
-        let source = "Column { Text(\"x\").Cart(1) .Cart {} padding {} }.padding(4).Cart { Cart {} }";
+        let source =
+            "Column { Text(\"x\").Cart(1) .Cart {} padding {} }.padding(4).Cart { Cart {} }";
         assert_eq!(
             list_template_components(source).unwrap(),
             ["Column", "Text", "padding", "Cart"]
@@ -406,7 +410,10 @@ module Cart {
             "Column { Text(\"x\").Cart(1) .Cart {} Ns__padding {} }.padding(4).Cart { Ns__Cart {} }"
         );
         // A `from` that is not a component name occurs nowhere.
-        assert_eq!(rename(source, &[(".Cart", "X"), ("", "Y")]).unwrap(), source);
+        assert_eq!(
+            rename(source, &[(".Cart", "X"), ("", "Y")]).unwrap(),
+            source
+        );
     }
 
     /// The engine registers a template as ONE component
@@ -427,7 +434,10 @@ module Cart {
                 matches!(list_template_components(source), Err(RenameError::Parse(_))),
                 "{source}"
             );
-            assert!(crate::ir::Component::from_source("C", source).is_err(), "{source}");
+            assert!(
+                crate::ir::Component::from_source("C", source).is_err(),
+                "{source}"
+            );
         }
     }
 

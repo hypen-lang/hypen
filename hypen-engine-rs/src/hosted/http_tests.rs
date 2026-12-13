@@ -121,19 +121,42 @@ fn an_admitted_request_reaches_the_embedder_and_its_completion_runs_then() {
     assert_eq!(fx.state("m"), json!({ "asked": true }));
     assert_eq!(fx.ran("done"), 0, "nothing completes synchronously");
 
-    let (scope, effect) = outbox.lock().unwrap().pop().expect("handed to the embedder");
+    let (scope, effect) = outbox
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("handed to the embedder");
     assert_eq!(scope, "m");
-    assert_eq!(effect.request, post.request, "the request is passed on unchanged");
     assert_eq!(
-        (effect.url.host(), effect.url.port(), effect.url.path_and_query()),
+        effect.request, post.request,
+        "the request is passed on unchanged"
+    );
+    assert_eq!(
+        (
+            effect.url.host(),
+            effect.url.port(),
+            effect.url.path_and_query()
+        ),
         ("api.example.com", 443, "/v1?q=1")
     );
-    assert_eq!((effect.then.as_str(), effect.tag.as_deref()), ("done", Some("t-1")));
+    assert_eq!(
+        (effect.then.as_str(), effect.tag.as_deref()),
+        ("done", Some("t-1"))
+    );
     // The grant travels with the effect, for redirect hops.
-    assert!(effect.grant.check(&HttpUrl::parse("https://cdn.example.com/").unwrap()).is_ok());
-    assert!(effect.grant.check(&HttpUrl::parse("https://evil.test/").unwrap()).is_err());
+    assert!(effect
+        .grant
+        .check(&HttpUrl::parse("https://cdn.example.com/").unwrap())
+        .is_ok());
+    assert!(effect
+        .grant
+        .check(&HttpUrl::parse("https://evil.test/").unwrap())
+        .is_err());
     let elsewhere = HttpUrl::parse("https://evil.test/").unwrap();
-    assert!(matches!(fx.hosted.http_redirect_check(effect.id, &elsewhere), Some(Err(_))));
+    assert!(matches!(
+        fx.hosted.http_redirect_check(effect.id, &elsewhere),
+        Some(Err(_))
+    ));
     assert_eq!(fx.hosted.http_in_flight("M"), 1);
 
     let outcome = ok(
@@ -154,7 +177,10 @@ fn an_admitted_request_reaches_the_embedder_and_its_completion_runs_then() {
         })
     );
     assert_eq!(fx.hosted.http_in_flight("m"), 0, "the slot is released");
-    assert!(fx.hosted.http_redirect_check(effect.id, &elsewhere).is_none());
+    assert!(fx
+        .hosted
+        .http_redirect_check(effect.id, &elsewhere)
+        .is_none());
 
     // A second completion of the same request is an error, and runs nothing.
     assert_eq!(
@@ -162,15 +188,25 @@ fn an_admitted_request_reaches_the_embedder_and_its_completion_runs_then() {
         Err(HttpCompletionError::UnknownRequest(effect.id))
     );
     assert_eq!(fx.ran("done"), 1);
-    let e = fx.complete(HttpRequestId(9_999), ok(200, &[], b"")).unwrap_err();
-    assert!(e.to_string().contains("no HTTP request is in flight under id 9999"), "{e}");
+    let e = fx
+        .complete(HttpRequestId(9_999), ok(200, &[], b""))
+        .unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("no HTTP request is in flight under id 9999"),
+        "{e}"
+    );
 }
 
 #[test]
 fn completions_deliver_the_documented_payload_for_every_outcome() {
     let mut fx = Fixture::new();
     let outbox = fx.embedder();
-    fetcher(&mut fx, any_host(), vec![request("http://h/", "done", None)]);
+    fetcher(
+        &mut fx,
+        any_host(),
+        vec![request("http://h/", "done", None)],
+    );
     let complete = |fx: &mut Fixture, outcome: HttpOutcome| {
         fx.dispatch("m", "go").unwrap();
         let (_, effect) = outbox.lock().unwrap().pop().unwrap();
@@ -206,7 +242,11 @@ fn completions_deliver_the_documented_payload_for_every_outcome() {
         );
     }
     // The engine enforces the response cap whatever the embedder read.
-    let huge = ok(200, &[], &vec![b'x'; crate::module_host::MAX_HTTP_RESPONSE_BODY_BYTES + 1]);
+    let huge = ok(
+        200,
+        &[],
+        &vec![b'x'; crate::module_host::MAX_HTTP_RESPONSE_BODY_BYTES + 1],
+    );
     assert_eq!(complete(&mut fx, huge)["error"]["kind"], "too-large");
 }
 
@@ -217,8 +257,15 @@ fn refused(grants: ModuleGrants, queued: QueuedHttpRequest) -> (Value, Option<Va
     let outbox = fx.embedder();
     fetcher(&mut fx, grants, vec![queued]);
     let message = message(fx.dispatch("m", "go"));
-    assert!(outbox.lock().unwrap().is_empty(), "a refused request reached the embedder");
-    assert_eq!(fx.state("m"), json!({ "asked": true }), "the dispatch itself stands");
+    assert!(
+        outbox.lock().unwrap().is_empty(),
+        "a refused request reached the embedder"
+    );
+    assert_eq!(
+        fx.state("m"),
+        json!({ "asked": true }),
+        "the dispatch itself stands"
+    );
     assert_eq!(fx.hosted.http_in_flight("m"), 0);
     let report = fx.report();
     assert_eq!(report.failure_count(), 1, "{message}");
@@ -229,9 +276,14 @@ fn refused(grants: ModuleGrants, queued: QueuedHttpRequest) -> (Value, Option<Va
 
 #[test]
 fn a_request_without_the_grant_or_outside_the_allowlist_is_refused_and_completed_as_denied() {
-    let (failure, told, message) =
-        refused(ModuleGrants::none(), request("https://api.example.com/", "done", Some("t")));
-    assert_eq!(failure["cause"], json!({ "code": "httpNotGranted", "grant": "http" }));
+    let (failure, told, message) = refused(
+        ModuleGrants::none(),
+        request("https://api.example.com/", "done", Some("t")),
+    );
+    assert_eq!(
+        failure["cause"],
+        json!({ "code": "httpNotGranted", "grant": "http" })
+    );
     assert_eq!(failure["outcome"], "refused");
     assert_eq!(
         failure["origin"],
@@ -266,16 +318,26 @@ fn a_request_without_the_grant_or_outside_the_allowlist_is_refused_and_completed
             json!({ "code": "httpDenied", "grant": "httpHosts", "host": host }),
             "{url}"
         );
-        assert!(message.contains(&format!("host '{host}' is not in the `httpHosts` allowlist")));
+        assert!(message.contains(&format!(
+            "host '{host}' is not in the `httpHosts` allowlist"
+        )));
         let told = told.unwrap();
         assert_eq!(told["error"]["kind"], "denied");
-        assert!(told["error"]["message"].as_str().unwrap().contains(host), "{told}");
+        assert!(
+            told["error"]["message"].as_str().unwrap().contains(host),
+            "{told}"
+        );
     }
 }
 
 #[test]
 fn the_allowlist_admits_matching_hosts_ports_and_both_schemes() {
-    let allow = &["api.example.com:8443", "*.cdn.example.com", "localhost", "[::1]:9"];
+    let allow = &[
+        "api.example.com:8443",
+        "*.cdn.example.com",
+        "localhost",
+        "[::1]:9",
+    ];
     for url in [
         "https://api.example.com:8443/x",
         "http://API.EXAMPLE.COM:8443",
@@ -288,7 +350,8 @@ fn the_allowlist_admits_matching_hosts_ports_and_both_schemes() {
         let mut fx = Fixture::new();
         let outbox = fx.embedder();
         fetcher(&mut fx, hosts(allow), vec![request(url, "done", None)]);
-        fx.dispatch("m", "go").unwrap_or_else(|e| panic!("{url}: {e}"));
+        fx.dispatch("m", "go")
+            .unwrap_or_else(|e| panic!("{url}: {e}"));
         assert_eq!(outbox.lock().unwrap().len(), 1, "{url}");
     }
 }
@@ -303,13 +366,22 @@ fn malformed_requests_are_refused_whatever_the_host_let_through() {
     ] {
         let (failure, told, _) = refused(any_host(), request(url, "done", None));
         assert_eq!(failure["cause"]["code"], "httpInvalid", "{url}");
-        assert!(failure["cause"]["detail"].as_str().unwrap().contains(hint), "{failure}");
+        assert!(
+            failure["cause"]["detail"].as_str().unwrap().contains(hint),
+            "{failure}"
+        );
         assert_eq!(told.unwrap()["error"]["kind"], "denied");
     }
     let mut smuggling = request("http://h/", "done", None);
     smuggling.request.headers = vec![("Host".into(), "evil.test".into())];
     let (failure, _, _) = refused(any_host(), smuggling);
-    assert!(failure["cause"]["detail"].as_str().unwrap().contains("set by the host"), "{failure}");
+    assert!(
+        failure["cause"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("set by the host"),
+        "{failure}"
+    );
 }
 
 #[test]
@@ -317,7 +389,10 @@ fn a_then_the_module_does_not_accept_is_refused_and_nothing_is_delivered() {
     let (failure, told, message) = refused(any_host(), request("http://h/", "nope", None));
     assert_eq!(failure["cause"], json!({ "code": "notAccepted" }));
     assert_eq!(failure["action"], "nope");
-    assert!(message.contains("`then` 'nope' is not an action of 'm'"), "{message}");
+    assert!(
+        message.contains("`then` 'nope' is not an action of 'm'"),
+        "{message}"
+    );
     assert_eq!(told, None);
 }
 
@@ -336,7 +411,11 @@ fn requests_past_the_per_call_bound_are_dropped() {
         json!({ "code": "httpLimit", "limit": MAX_HTTP_REQUESTS_PER_CALL, "per": "call" })
     );
     assert_eq!(fx.report().failures()[0].to_json()["outcome"], "dropped");
-    assert_eq!(fx.ran("done"), 3, "each dropped request is completed as denied");
+    assert_eq!(
+        fx.ran("done"),
+        3,
+        "each dropped request is completed as denied"
+    );
 }
 
 #[test]
@@ -345,7 +424,11 @@ fn the_in_flight_cap_is_per_module_and_a_completion_frees_a_slot() {
     let outbox = fx.embedder();
     assert_eq!(fx.hosted.http_in_flight_limit(), 32);
     fx.hosted.set_http_in_flight_limit(2);
-    fetcher(&mut fx, any_host(), vec![request("http://h/", "done", Some("x"))]);
+    fetcher(
+        &mut fx,
+        any_host(),
+        vec![request("http://h/", "done", Some("x"))],
+    );
     fx.module("other", &["go", "done"], any_host(), |seen| {
         Ok(match seen.action.as_str() {
             "go" => queue(vec![request("http://h/", "done", None)]),
@@ -360,10 +443,16 @@ fn the_in_flight_cap_is_per_module_and_a_completion_frees_a_slot() {
         fx.report().failures()[0].to_json()["cause"],
         json!({ "code": "httpLimit", "limit": 2, "per": "module" })
     );
-    assert!(message.contains("too many requests in flight (limit 2)"), "{message}");
+    assert!(
+        message.contains("too many requests in flight (limit 2)"),
+        "{message}"
+    );
     assert_eq!(fx.payload_of("done")["error"]["kind"], "denied");
     assert_eq!(fx.payload_of("done")["tag"], "x");
-    assert_eq!((outbox.lock().unwrap().len(), fx.hosted.http_in_flight("m")), (2, 2));
+    assert_eq!(
+        (outbox.lock().unwrap().len(), fx.hosted.http_in_flight("m")),
+        (2, 2)
+    );
 
     // Another module has its own budget.
     fx.dispatch("other", "go").unwrap();
@@ -380,9 +469,16 @@ fn the_in_flight_cap_is_per_module_and_a_completion_frees_a_slot() {
 #[test]
 fn without_an_effect_handler_requests_are_refused_not_lost() {
     let mut fx = Fixture::new();
-    fetcher(&mut fx, any_host(), vec![request("http://h/", "done", None)]);
+    fetcher(
+        &mut fx,
+        any_host(),
+        vec![request("http://h/", "done", None)],
+    );
     let message = message(fx.dispatch("m", "go"));
-    assert_eq!(fx.report().failures()[0].to_json()["cause"], json!({ "code": "httpUnavailable" }));
+    assert_eq!(
+        fx.report().failures()[0].to_json()["cause"],
+        json!({ "code": "httpUnavailable" })
+    );
     assert!(message.contains("no effect handler installed"), "{message}");
     assert_eq!(fx.payload_of("done")["error"]["kind"], "denied");
     assert_eq!(fx.hosted.http_in_flight("m"), 0);
@@ -404,7 +500,11 @@ fn a_completion_handler_can_queue_the_next_request() {
     fx.dispatch("m", "go").unwrap();
     let (_, first) = outbox.lock().unwrap().pop().unwrap();
     fx.complete(first.id, ok(200, &[], b"1")).unwrap();
-    let (_, second) = outbox.lock().unwrap().pop().expect("chained from the completion");
+    let (_, second) = outbox
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("chained from the completion");
     assert_eq!(second.request.url, "http://h/2");
     assert_ne!(second.id, first.id);
     fx.complete(second.id, ok(200, &[], b"2")).unwrap();
@@ -417,7 +517,11 @@ fn completions_for_a_destroyed_or_reloaded_module_are_dropped_and_free_their_slo
     let mut fx = Fixture::new();
     let outbox = fx.embedder();
     fx.hosted.set_http_in_flight_limit(1);
-    fetcher(&mut fx, any_host(), vec![request("http://h/", "done", None)]);
+    fetcher(
+        &mut fx,
+        any_host(),
+        vec![request("http://h/", "done", None)],
+    );
 
     // Reload: a new instance takes over the scope, state kept.
     fx.dispatch("m", "go").unwrap();
@@ -429,15 +533,32 @@ fn completions_for_a_destroyed_or_reloaded_module_are_dropped_and_free_their_slo
             .rewire(&mut ctx, "m", ModuleInstanceId(0), actions, any_host())
             .unwrap();
     }
-    assert_eq!(fx.hosted.http_in_flight("m"), 0, "the new instance starts with a free budget");
+    assert_eq!(
+        fx.hosted.http_in_flight("m"),
+        0,
+        "the new instance starts with a free budget"
+    );
     fx.dispatch("m", "go").unwrap();
     let (_, after_reload) = outbox.lock().unwrap().pop().unwrap();
 
-    assert_eq!(fx.complete(before_reload.id, ok(200, &[], b"old")), Ok(HttpDelivery::ModuleGone));
-    assert_eq!(fx.ran("done"), 0, "the old instance's response reached the new one");
-    assert_eq!(fx.complete(before_reload.id, ok(200, &[], b"old")).unwrap_err(),
-        HttpCompletionError::UnknownRequest(before_reload.id));
-    assert_eq!(fx.complete(after_reload.id, ok(200, &[], b"new")), Ok(HttpDelivery::Delivered));
+    assert_eq!(
+        fx.complete(before_reload.id, ok(200, &[], b"old")),
+        Ok(HttpDelivery::ModuleGone)
+    );
+    assert_eq!(
+        fx.ran("done"),
+        0,
+        "the old instance's response reached the new one"
+    );
+    assert_eq!(
+        fx.complete(before_reload.id, ok(200, &[], b"old"))
+            .unwrap_err(),
+        HttpCompletionError::UnknownRequest(before_reload.id)
+    );
+    assert_eq!(
+        fx.complete(after_reload.id, ok(200, &[], b"new")),
+        Ok(HttpDelivery::Delivered)
+    );
     assert_eq!(fx.payload_of("done")["body"], "new");
 
     // Destroy: nothing left to deliver to; no panic, no error.
@@ -445,12 +566,19 @@ fn completions_for_a_destroyed_or_reloaded_module_are_dropped_and_free_their_slo
     let (_, pending) = outbox.lock().unwrap().pop().unwrap();
     fx.destroy("m").unwrap();
     let calls = fx.ran("done");
-    assert_eq!(fx.complete(pending.id, ok(200, &[], b"late")), Ok(HttpDelivery::ModuleGone));
+    assert_eq!(
+        fx.complete(pending.id, ok(200, &[], b"late")),
+        Ok(HttpDelivery::ModuleGone)
+    );
     assert_eq!(fx.ran("done"), calls);
 
     // A new module registered under the same scope is a different wiring.
     fx.dispatch("m", "go").unwrap_err();
-    fetcher(&mut fx, any_host(), vec![request("http://h/", "done", None)]);
+    fetcher(
+        &mut fx,
+        any_host(),
+        vec![request("http://h/", "done", None)],
+    );
     assert_eq!(fx.hosted.http_in_flight("m"), 0);
 }
 
@@ -458,9 +586,11 @@ fn completions_for_a_destroyed_or_reloaded_module_are_dropped_and_free_their_slo
 fn a_failing_completion_handler_is_reported_through_the_cascade_report() {
     let mut fx = Fixture::new();
     let outbox = fx.embedder();
-    fx.module("m", &["go", "done"], any_host(), |seen| match seen.action.as_str() {
-        "go" => Ok(queue(vec![request("http://h/", "done", None)])),
-        _ => Err(HostError::ModuleError("cannot parse the response".into())),
+    fx.module("m", &["go", "done"], any_host(), |seen| {
+        match seen.action.as_str() {
+            "go" => Ok(queue(vec![request("http://h/", "done", None)])),
+            _ => Err(HostError::ModuleError("cannot parse the response".into())),
+        }
     });
     fx.dispatch("m", "go").unwrap();
     let (_, effect) = outbox.lock().unwrap().pop().unwrap();
@@ -469,10 +599,17 @@ fn a_failing_completion_handler_is_reported_through_the_cascade_report() {
     else {
         panic!("the handler's failure was swallowed")
     };
-    assert!(why.contains("[m] 'done' failed") && why.contains("cannot parse the response"), "{why}");
+    assert!(
+        why.contains("[m] 'done' failed") && why.contains("cannot parse the response"),
+        "{why}"
+    );
     let failure = &fx.report().failures()[0];
     assert!(failure.is_root());
-    assert_eq!(fx.hosted.http_in_flight("m"), 0, "the request is complete all the same");
+    assert_eq!(
+        fx.hosted.http_in_flight("m"),
+        0,
+        "the request is complete all the same"
+    );
 }
 
 #[test]

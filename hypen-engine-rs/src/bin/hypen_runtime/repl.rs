@@ -18,14 +18,17 @@ use serde_json::Value;
 
 use crate::app::{Booted, DispatchRequest, Runtime};
 use crate::effects::HostEffects;
-use crate::http::perform_blocking;
 use crate::error::{one_line, RuntimeError};
+use crate::http::perform_blocking;
 
 /// One parsed REPL line.
 #[derive(Debug, PartialEq)]
 pub enum Line<'a> {
     Blank,
-    Action { name: &'a str, payload: Value },
+    Action {
+        name: &'a str,
+        payload: Value,
+    },
     /// The payload was not JSON.
     BadPayload(String),
 }
@@ -42,7 +45,10 @@ pub fn parse_line(line: &str) -> Line<'_> {
         None => (trimmed, ""),
     };
     if payload.is_empty() {
-        return Line::Action { name, payload: Value::Object(Default::default()) };
+        return Line::Action {
+            name,
+            payload: Value::Object(Default::default()),
+        };
     }
     match serde_json::from_str(payload) {
         Ok(payload) => Line::Action { name, payload },
@@ -60,8 +66,15 @@ fn patches_text(patches: &[Patch], pretty: bool) -> String {
 }
 
 /// Drive `booted` from `input` until EOF, writing to `output`.
-pub fn run(booted: Booted, input: impl BufRead, mut output: impl Write) -> Result<(), RuntimeError> {
-    let Booted { runtime, initial_patches } = booted;
+pub fn run(
+    booted: Booted,
+    input: impl BufRead,
+    mut output: impl Write,
+) -> Result<(), RuntimeError> {
+    let Booted {
+        runtime,
+        initial_patches,
+    } = booted;
     let has_ui = initial_patches.is_some();
     let io_error = |e| RuntimeError::io("write to", "stdout", e);
 
@@ -96,7 +109,12 @@ pub fn run(booted: Booted, input: impl BufRead, mut output: impl Write) -> Resul
             continue;
         }
 
-        let after = outcome.state.scopes.get(&target).cloned().unwrap_or(Value::Null);
+        let after = outcome
+            .state
+            .scopes
+            .get(&target)
+            .cloned()
+            .unwrap_or(Value::Null);
         if after == before {
             writeln!(output, "state: <unchanged>").map_err(io_error)?;
         } else {
@@ -137,7 +155,11 @@ fn report_effects(
         }
         for (scope, request) in effects.http {
             let (id, then) = (request.id, request.then.clone());
-            writeln!(output, "http: {} {} -> {scope}:{then}", request.request.method, request.url)?;
+            writeln!(
+                output,
+                "http: {} {} -> {scope}:{then}",
+                request.request.method, request.url
+            )?;
             output.flush()?;
             let outcome = perform_blocking(request);
             pending.push_back(runtime.complete_http(&scope, id, outcome));
@@ -155,12 +177,30 @@ mod tests {
     #[test]
     fn lines_parse_into_actions_and_payloads() {
         assert_eq!(parse_line("   "), Line::Blank);
-        assert_eq!(parse_line("increment"), Line::Action { name: "increment", payload: json!({}) });
+        assert_eq!(
+            parse_line("increment"),
+            Line::Action {
+                name: "increment",
+                payload: json!({})
+            }
+        );
         assert_eq!(
             parse_line("  Counter:add   {\"by\": 2}  "),
-            Line::Action { name: "Counter:add", payload: json!({ "by": 2 }) }
+            Line::Action {
+                name: "Counter:add",
+                payload: json!({ "by": 2 })
+            }
         );
-        assert_eq!(parse_line("set 7"), Line::Action { name: "set", payload: json!(7) });
-        assert!(matches!(parse_line("increment {not-json}"), Line::BadPayload(_)));
+        assert_eq!(
+            parse_line("set 7"),
+            Line::Action {
+                name: "set",
+                payload: json!(7)
+            }
+        );
+        assert!(matches!(
+            parse_line("increment {not-json}"),
+            Line::BadPayload(_)
+        ));
     }
 }

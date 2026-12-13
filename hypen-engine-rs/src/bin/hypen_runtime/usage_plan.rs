@@ -91,8 +91,11 @@ impl RefSite {
 /// reference forces its own instance with a `key:` argument, which separates
 /// instances without reaching the module's `init` config.
 pub fn plan(modules: &[PlanModule<'_>], entry: &str, raw: &HashMap<String, String>) -> UsagePlan {
-    let stateful: HashSet<&str> =
-        modules.iter().filter(|m| m.stateful).map(|m| m.name).collect();
+    let stateful: HashSet<&str> = modules
+        .iter()
+        .filter(|m| m.stateful)
+        .map(|m| m.name)
+        .collect();
 
     // Parse each template once.
     let roots: HashMap<&str, Vec<ComponentSpecification>> = modules
@@ -188,7 +191,11 @@ pub fn plan(modules: &[PlanModule<'_>], entry: &str, raw: &HashMap<String, Strin
         plan.sources.insert(m.name.to_string(), rewritten);
     }
     for (component, backing) in synthetic {
-        let base = plan.sources.get(backing).map(String::as_str).unwrap_or_default();
+        let base = plan
+            .sources
+            .get(backing)
+            .map(String::as_str)
+            .unwrap_or_default();
         let source = template::rename_root(base, &component);
         plan.sources.insert(component, source);
     }
@@ -205,11 +212,13 @@ fn collect_ref_sites(
 ) {
     let is_declaration = component.declaration_type == DeclarationType::Module;
     if !is_declaration && stateful.contains(component.name.as_str()) {
-        out.entry(component.name.clone()).or_default().push(RefSite {
-            template: template.to_string(),
-            name_range: component.metadata.name_range.clone(),
-            usage: template::component_args(component),
-        });
+        out.entry(component.name.clone())
+            .or_default()
+            .push(RefSite {
+                template: template.to_string(),
+                name_range: component.metadata.name_range.clone(),
+                usage: template::component_args(component),
+            });
     }
     for child in &component.children {
         collect_ref_sites(child, template, stateful, out);
@@ -219,7 +228,11 @@ fn collect_ref_sites(
 /// The synthetic component name for a module's next extra config:
 /// `module__a`, `module__b`, … skipping any whose scope is `taken` (and
 /// taking the one it returns).
-fn free_synthetic_name(module: &str, next_suffix: &mut usize, taken: &mut HashSet<String>) -> String {
+fn free_synthetic_name(
+    module: &str,
+    next_suffix: &mut usize,
+    taken: &mut HashSet<String>,
+) -> String {
     loop {
         let component = format!("{module}__{}", alpha_suffix(*next_suffix));
         *next_suffix += 1;
@@ -274,9 +287,18 @@ mod tests {
 
     fn modules() -> [PlanModule<'static>; 3] {
         [
-            PlanModule { name: "App", stateful: true },
-            PlanModule { name: "Counter", stateful: true },
-            PlanModule { name: "Banner", stateful: false },
+            PlanModule {
+                name: "App",
+                stateful: true,
+            },
+            PlanModule {
+                name: "Counter",
+                stateful: true,
+            },
+            PlanModule {
+                name: "Banner",
+                stateful: false,
+            },
         ]
     }
 
@@ -284,19 +306,28 @@ mod tests {
         let raw = HashMap::from([
             ("App".to_string(), app.to_string()),
             ("Counter".to_string(), COUNTER.to_string()),
-            ("Banner".to_string(), "Row { Counter(start: 3) }".to_string()),
+            (
+                "Banner".to_string(),
+                "Row { Counter(start: 3) }".to_string(),
+            ),
         ]);
         plan(&modules(), "App", &raw)
     }
 
     fn scopes(plan: &UsagePlan) -> Vec<(&str, &Value)> {
-        plan.instances.iter().map(|i| (i.scope.as_str(), &i.config)).collect()
+        plan.instances
+            .iter()
+            .map(|i| (i.scope.as_str(), &i.config))
+            .collect()
     }
 
     #[test]
     fn argless_references_share_the_base_scope() {
         let raw = HashMap::from([
-            ("App".to_string(), "module App { Column { Counter() Counter() } }".to_string()),
+            (
+                "App".to_string(),
+                "module App { Column { Counter() Counter() } }".to_string(),
+            ),
             ("Counter".to_string(), COUNTER.to_string()),
         ]);
         let p = plan(&modules()[..2], "App", &raw);
@@ -314,13 +345,20 @@ mod tests {
     #[test]
     fn a_namespaced_module_gets_per_usage_instances_like_any_other() {
         let modules = [
-            PlanModule { name: "App", stateful: true },
-            PlanModule { name: "Acme__Mirror", stateful: true },
+            PlanModule {
+                name: "App",
+                stateful: true,
+            },
+            PlanModule {
+                name: "Acme__Mirror",
+                stateful: true,
+            },
         ];
         let raw = HashMap::from([
             (
                 "App".to_string(),
-                "module App { Column { Acme__Mirror() Acme__Mirror(key: \"second\") } }".to_string(),
+                "module App { Column { Acme__Mirror() Acme__Mirror(key: \"second\") } }"
+                    .to_string(),
             ),
             (
                 "Acme__Mirror".to_string(),
@@ -353,9 +391,18 @@ mod tests {
     #[test]
     fn a_synthetic_name_never_takes_a_listed_modules_scope() {
         let modules = [
-            PlanModule { name: "App", stateful: true },
-            PlanModule { name: "Counter", stateful: true },
-            PlanModule { name: "Counter__A", stateful: true },
+            PlanModule {
+                name: "App",
+                stateful: true,
+            },
+            PlanModule {
+                name: "Counter",
+                stateful: true,
+            },
+            PlanModule {
+                name: "Counter__A",
+                stateful: true,
+            },
         ];
         let listed = "module Counter__A { Text(\"@{state.n}\") }";
         let raw = HashMap::from([
@@ -378,7 +425,10 @@ mod tests {
         all.dedup();
         assert_eq!(all.len(), 5);
         assert_eq!(p.instances[4].backing, "Counter__A");
-        assert_eq!(p.sources["Counter__A"], listed, "the listed module keeps its template");
+        assert_eq!(
+            p.sources["Counter__A"], listed,
+            "the listed module keeps its template"
+        );
         assert_eq!(
             p.sources["App"],
             "module App { Column { Counter() Counter__b(start: 5) Counter__c(start: 6) Counter__A() } }"
@@ -412,7 +462,10 @@ mod tests {
     #[test]
     fn a_single_configured_reference_takes_the_base_scope() {
         let raw = HashMap::from([
-            ("App".to_string(), "module App { Counter(start: 5) }".to_string()),
+            (
+                "App".to_string(),
+                "module App { Counter(start: 5) }".to_string(),
+            ),
             ("Counter".to_string(), COUNTER.to_string()),
         ]);
         let p = plan(&modules()[..2], "App", &raw);
@@ -434,7 +487,12 @@ mod tests {
             ("Counter".to_string(), COUNTER.to_string()),
         ]);
         let p = plan(&modules()[..2], "App", &raw);
-        assert_eq!(p.instances.len(), 2, "app + one shared counter: {:?}", p.instances);
+        assert_eq!(
+            p.instances.len(),
+            2,
+            "app + one shared counter: {:?}",
+            p.instances
+        );
     }
 
     #[test]
@@ -461,7 +519,10 @@ mod tests {
     #[test]
     fn a_keyed_default_reference_is_not_the_default_instance() {
         let raw = HashMap::from([
-            ("App".to_string(), "module App { Column { Counter() Counter(key: \"x\") } }".to_string()),
+            (
+                "App".to_string(),
+                "module App { Column { Counter() Counter(key: \"x\") } }".to_string(),
+            ),
             ("Counter".to_string(), COUNTER.to_string()),
         ]);
         let p = plan(&modules()[..2], "App", &raw);
@@ -485,7 +546,10 @@ mod tests {
     fn unparseable_and_missing_templates_still_plan_a_default_instance() {
         let raw = HashMap::from([("App".to_string(), "module App {".to_string())]);
         let p = plan(&modules()[..2], "App", &raw);
-        assert_eq!(scopes(&p), vec![("app", &json!({})), ("counter", &json!({}))]);
+        assert_eq!(
+            scopes(&p),
+            vec![("app", &json!({})), ("counter", &json!({}))]
+        );
         assert_eq!(p.sources["App"], "module App {");
         assert_eq!(p.sources["Counter"], "");
     }

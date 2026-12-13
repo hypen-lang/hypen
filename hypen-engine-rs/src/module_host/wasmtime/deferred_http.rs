@@ -171,12 +171,16 @@ mod tests {
         else {
             panic!("allowlist not applied")
         };
-        assert!(why.contains("'evil.test:443'") && why.contains("httpHosts"), "{why}");
+        assert!(
+            why.contains("'evil.test:443'") && why.contains("httpHosts"),
+            "{why}"
+        );
 
         for _ in 0..MAX_HTTP_REQUESTS_PER_CALL {
             ctx.send(request("https://api.example.com/")).unwrap();
         }
-        let Err(HttpRequestError::LimitExceeded(why)) = ctx.send(request("https://api.example.com/"))
+        let Err(HttpRequestError::LimitExceeded(why)) =
+            ctx.send(request("https://api.example.com/"))
         else {
             panic!("count bound not applied")
         };

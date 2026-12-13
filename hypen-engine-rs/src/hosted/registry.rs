@@ -285,7 +285,9 @@ impl Grants {
     /// The `dispatches` entry for `name` (the module's own name, canonical),
     /// if the module may dispatch actions to it.
     pub(crate) fn dispatchable_as(&self, name: &str) -> Option<&Granted> {
-        self.dispatches.iter().find(|granted| granted.name() == name)
+        self.dispatches
+            .iter()
+            .find(|granted| granted.name() == name)
     }
 
     /// What the module may request over deferred HTTP.
@@ -445,7 +447,10 @@ mod tests {
             [("cart", "acme__cart"), ("user", "user")]
         );
         let cart = grants.dispatchable_as("cart").unwrap();
-        assert_eq!((cart.scope(), cart.alias().map(|a| &**a)), ("acme__cart", Some("cart")));
+        assert_eq!(
+            (cart.scope(), cart.alias().map(|a| &**a)),
+            ("acme__cart", Some("cart"))
+        );
         // The scope's own name is not a name the module has for it, an alias
         // of a name to itself is no alias, and an alias grants nothing.
         assert!(grants.readable_as("acme__cart").is_none());
@@ -505,7 +510,10 @@ mod tests {
         assert!(same.to_string().contains("'basket' and 'cart'"), "{same}");
         assert!(matches!(
             err(aliased(&[], &["a", "b"], &[("a", "x"), ("b", "x")])),
-            InvalidAlias::SameScope { list: "dispatches", .. }
+            InvalidAlias::SameScope {
+                list: "dispatches",
+                ..
+            }
         ));
     }
 

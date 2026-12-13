@@ -139,7 +139,10 @@ impl Runtime {
         let runtime = Self { child, port };
         let deadline = Instant::now() + Duration::from_secs(20);
         while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(Instant::now() < deadline, "the runtime did not start listening");
+            assert!(
+                Instant::now() < deadline,
+                "the runtime did not start listening"
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
         runtime
@@ -147,13 +150,22 @@ impl Runtime {
 
     /// The fixture in single-module mode, allowed to reach `127.0.0.1` only.
     fn with_module() -> Self {
-        Self::serve(&[MODULE, "--scope", "net", "--grant-http", "--grant-http-host", "127.0.0.1"])
+        Self::serve(&[
+            MODULE,
+            "--scope",
+            "net",
+            "--grant-http",
+            "--grant-http-host",
+            "127.0.0.1",
+        ])
     }
 
     fn request(&self, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         write!(
             stream,
             "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\n\
@@ -170,7 +182,11 @@ impl Runtime {
     }
 
     fn dispatch(&self, action: &str, payload: Value) -> (u16, Value) {
-        self.request("POST", "/dispatch", Some(&json!({ "action": action, "payload": payload })))
+        self.request(
+            "POST",
+            "/dispatch",
+            Some(&json!({ "action": action, "payload": payload })),
+        )
     }
 
     fn state(&self) -> Value {
@@ -233,13 +249,20 @@ fn a_queued_request_is_performed_and_completes_into_the_module() {
     );
     let request = upstream.requests().pop().unwrap().to_ascii_lowercase();
     assert!(request.starts_with("get /ok http/1.1\r\n"), "{request}");
-    assert!(request.contains(&format!("\r\nhost: 127.0.0.1:{}\r\n", upstream.port)), "{request}");
+    assert!(
+        request.contains(&format!("\r\nhost: 127.0.0.1:{}\r\n", upstream.port)),
+        "{request}"
+    );
     assert!(request.contains("\r\nx-token: abc\r\n"), "{request}");
 
     // A non-2xx status is a completed exchange, not a failure.
     let last = runtime.fetch(json!({ "url": upstream.url("/missing"), "tag": "404" }));
     assert_eq!(
-        (last["ok"].clone(), last["status"].clone(), last["body"].clone()),
+        (
+            last["ok"].clone(),
+            last["status"].clone(),
+            last["body"].clone()
+        ),
         (json!(true), json!(404), json!("nope"))
     );
 
@@ -250,7 +273,10 @@ fn a_queued_request_is_performed_and_completes_into_the_module() {
 
     // A same-host redirect is followed.
     let last = runtime.fetch(json!({ "url": upstream.url("/hop"), "tag": "hop" }));
-    assert_eq!((last["status"].clone(), last["body"].clone()), (json!(200), json!("hello")));
+    assert_eq!(
+        (last["status"].clone(), last["body"].clone()),
+        (json!(200), json!("hello"))
+    );
 }
 
 #[test]
@@ -260,11 +286,21 @@ fn every_failure_kind_reaches_the_module() {
 
     // Slow upstream, short budget.
     let started = Instant::now();
-    let last = runtime.fetch(json!({ "url": upstream.url("/slow"), "timeoutMs": 300, "tag": "slow" }));
-    assert_eq!((last["ok"].clone(), last["error"].clone()), (json!(false), json!("timeout")));
+    let last =
+        runtime.fetch(json!({ "url": upstream.url("/slow"), "timeoutMs": 300, "tag": "slow" }));
+    assert_eq!(
+        (last["ok"].clone(), last["error"].clone()),
+        (json!(false), json!("timeout"))
+    );
     assert_eq!(last["tag"], "slow");
-    assert!(last["message"].as_str().unwrap().contains("300 ms"), "{last}");
-    assert!(started.elapsed() < Duration::from_secs(3), "the timeout did not cut the wait short");
+    assert!(
+        last["message"].as_str().unwrap().contains("300 ms"),
+        "{last}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the timeout did not cut the wait short"
+    );
 
     // A body over the response cap.
     let last = runtime.fetch(json!({ "url": upstream.url("/big") }));
@@ -280,18 +316,37 @@ fn every_failure_kind_reaches_the_module() {
         why.contains(&format!("'localhost:{}'", upstream.port)) && why.contains("httpHosts"),
         "{why}"
     );
-    assert_eq!(upstream.requests().len(), hits + 1, "only the first hop was requested");
+    assert_eq!(
+        upstream.requests().len(),
+        hits + 1,
+        "only the first hop was requested"
+    );
 
     // Nothing listens on the port.
-    let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dead = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let last = runtime.fetch(json!({ "url": format!("http://127.0.0.1:{dead}/") }));
     assert_eq!(last["error"], "network", "{last}");
-    assert!(last["message"].as_str().unwrap().contains(&format!("127.0.0.1:{dead}")), "{last}");
+    assert!(
+        last["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("127.0.0.1:{dead}")),
+        "{last}"
+    );
 
     // Each failure was one completion; the module is still serving.
     assert_eq!(
         runtime.state()["log"],
-        json!(["\"slow\":\"timeout\"", "null:\"too-large\"", "\"leave\":\"denied\"", "null:\"network\""])
+        json!([
+            "\"slow\":\"timeout\"",
+            "null:\"too-large\"",
+            "\"leave\":\"denied\"",
+            "null:\"network\""
+        ])
     );
     let last = runtime.fetch(json!({ "url": upstream.url("/ok") }));
     assert_eq!(last["status"], 200);
@@ -301,8 +356,10 @@ fn every_failure_kind_reaches_the_module() {
 fn a_host_outside_the_allowlist_is_refused_when_the_request_is_queued() {
     let upstream = Upstream::start();
     let runtime = Runtime::with_module();
-    let (status, body) =
-        runtime.dispatch("get", json!({ "url": format!("http://localhost:{}/ok", upstream.port) }));
+    let (status, body) = runtime.dispatch(
+        "get",
+        json!({ "url": format!("http://localhost:{}/ok", upstream.port) }),
+    );
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         body["state"]["sendError"],
@@ -350,21 +407,36 @@ fn a_completion_handler_chains_the_next_request_and_requests_run_concurrently() 
 fn the_completion_render_is_pushed_to_event_stream_subscribers() {
     let upstream = Upstream::start();
     let runtime = Runtime::serve(&[
-        MODULE, "--scope", "net", "--ui", UI, "--grant-http", "--grant-http-host",
+        MODULE,
+        "--scope",
+        "net",
+        "--ui",
+        UI,
+        "--grant-http",
+        "--grant-http-host",
         &format!("127.0.0.1:{}", upstream.port),
     ]);
 
     // Subscribe first; `: connected` is written once the subscriber is
     // registered, so a later broadcast is guaranteed to reach this socket.
     let mut sse = TcpStream::connect(("127.0.0.1", runtime.port)).unwrap();
-    sse.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
-    write!(sse, "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", runtime.port).unwrap();
+    sse.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    write!(
+        sse,
+        "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        runtime.port
+    )
+    .unwrap();
     let mut stream = String::new();
     let read_until = |sse: &mut TcpStream, stream: &mut String, needle: &str| {
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut chunk = [0u8; 4096];
         while !stream.contains(needle) {
-            assert!(Instant::now() < deadline, "never saw {needle:?} in: {stream}");
+            assert!(
+                Instant::now() < deadline,
+                "never saw {needle:?} in: {stream}"
+            );
             if let Ok(n) = sse.read(&mut chunk) {
                 assert!(n > 0, "the event stream closed: {stream}");
                 stream.push_str(&String::from_utf8_lossy(&chunk[..n]));
@@ -377,7 +449,10 @@ fn the_completion_render_is_pushed_to_event_stream_subscribers() {
     // fetched when the reducer returns.
     let (status, body) = runtime.dispatch("get", json!({ "url": upstream.url("/ok") }));
     assert_eq!(status, 200, "{body}");
-    assert!(!body["patches"].to_string().contains("Body: hello"), "{body}");
+    assert!(
+        !body["patches"].to_string().contains("Body: hello"),
+        "{body}"
+    );
 
     // The completion's re-render arrives out of band, as patches.
     read_until(&mut sse, &mut stream, "Body: hello");
@@ -392,7 +467,11 @@ fn app_json_grants_http_hosts_per_module() {
     let upstream = Upstream::start();
     let dir = tempfile::tempdir().unwrap();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::copy(fixtures.join("deferred_http_module.wasm"), dir.path().join("net.wasm")).unwrap();
+    std::fs::copy(
+        fixtures.join("deferred_http_module.wasm"),
+        dir.path().join("net.wasm"),
+    )
+    .unwrap();
     std::fs::write(
         dir.path().join("net.hypen"),
         "module Net {\n Text(\"Completions: @{state.completions}\")\n}\n",
@@ -415,7 +494,10 @@ fn app_json_grants_http_hosts_per_module() {
     // Same address, another port: outside the allowlist.
     let (_, body) = runtime.dispatch("get", json!({ "url": "http://127.0.0.1:1/" }));
     assert!(
-        body["state"]["sendError"].as_str().unwrap().contains("host '127.0.0.1:1' is not in"),
+        body["state"]["sendError"]
+            .as_str()
+            .unwrap()
+            .contains("host '127.0.0.1:1' is not in"),
         "{body}"
     );
     drop(runtime);
@@ -457,7 +539,14 @@ fn app_json_grants_http_hosts_per_module() {
 fn the_repl_performs_requests_inline_and_follows_the_chain() {
     let upstream = Upstream::start();
     let mut child = Command::new(runtime_path())
-        .args([MODULE, "--scope", "net", "--grant-http", "--grant-http-host", "127.0.0.1"])
+        .args([
+            MODULE,
+            "--scope",
+            "net",
+            "--grant-http",
+            "--grant-http-host",
+            "127.0.0.1",
+        ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -468,7 +557,12 @@ fn the_repl_performs_requests_inline_and_follows_the_chain() {
     writeln!(child.stdin.as_mut().unwrap(), "get {line}").unwrap();
     drop(child.stdin.take());
     let mut stdout = String::new();
-    child.stdout.as_mut().unwrap().read_to_string(&mut stdout).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
     assert!(child.wait().unwrap().success());
 
     let ok = format!("http: GET {} -> net:fetched", upstream.url("/ok"));

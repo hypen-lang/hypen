@@ -54,7 +54,11 @@ pub enum GrantSurface {
 /// grants are written. `denied` is the host's structured answer
 /// (`ModuleHost::denied_capabilities`), not parsed from an error message.
 /// `None` when nothing was denied (the failure had another cause).
-pub fn grant_hint(denied: &[DeniedCapability], entry: &str, surface: GrantSurface) -> Option<String> {
+pub fn grant_hint(
+    denied: &[DeniedCapability],
+    entry: &str,
+    surface: GrantSurface,
+) -> Option<String> {
     let storage_name = |s: StorageScope| match s {
         StorageScope::Local => "local",
         StorageScope::App => "app",
@@ -203,7 +207,10 @@ pub enum RuntimeError {
         "action `{action}` is handled by more than one module; address one of them: {}",
         quoted(candidates)
     )]
-    AmbiguousAction { action: String, candidates: Vec<String> },
+    AmbiguousAction {
+        action: String,
+        candidates: Vec<String>,
+    },
 
     /// No module handles the action as addressed. The summary is the
     /// engine's own (`engine`, always `ActionNotFound`) followed by
@@ -229,7 +236,9 @@ pub enum RuntimeError {
         source: EngineError,
     },
 
-    #[error("too many pending timers for module `{scope}` (limit {limit}); dropped delay -> `{action}`")]
+    #[error(
+        "too many pending timers for module `{scope}` (limit {limit}); dropped delay -> `{action}`"
+    )]
     TimerLimit {
         scope: String,
         action: String,
@@ -293,19 +302,28 @@ fn quoted(scopes: &[String]) -> String {
 
 impl RuntimeError {
     pub fn io(action: &'static str, path: impl Into<PathBuf>, source: std::io::Error) -> Self {
-        RuntimeError::Io { action, path: path.into(), source }
+        RuntimeError::Io {
+            action,
+            path: path.into(),
+            source,
+        }
     }
 
     pub fn usage(message: impl Into<String>) -> Self {
-        RuntimeError::Usage { message: message.into() }
+        RuntimeError::Usage {
+            message: message.into(),
+        }
     }
 
     /// Something concrete the user can do about this error, if anything.
     pub fn hint(&self) -> Option<String> {
         match self {
-            RuntimeError::Module { entry, surface, denied, .. } => {
-                grant_hint(denied, entry, *surface)
-            }
+            RuntimeError::Module {
+                entry,
+                surface,
+                denied,
+                ..
+            } => grant_hint(denied, entry, *surface),
             RuntimeError::AmbiguousAction { .. } => Some(
                 "a UI client can instead send the `sender` node id with the bare name: the \
                  owning module is then resolved from the rendered tree"
@@ -372,7 +390,10 @@ mod tests {
     use super::*;
 
     fn denied(import: &str, grant: ManifestGrant) -> DeniedCapability {
-        DeniedCapability { import: import.into(), grant }
+        DeniedCapability {
+            import: import.into(),
+            grant,
+        }
     }
 
     fn instantiate_error(
@@ -416,7 +437,12 @@ mod tests {
 
     #[test]
     fn capability_hint_follows_the_grant_surface() {
-        let cloud = || vec![denied("hypen:storage/cloud@0.1.0", ManifestGrant::Storage(StorageScope::Cloud))];
+        let cloud = || {
+            vec![denied(
+                "hypen:storage/cloud@0.1.0",
+                ManifestGrant::Storage(StorageScope::Cloud),
+            )]
+        };
         let e = instantiate_error("counter", "counter", GrantSurface::CommandLine, cloud());
         assert_eq!(
             e.hint().unwrap(),
@@ -437,8 +463,14 @@ mod tests {
     fn capability_hint_names_every_missing_grant() {
         let all = || {
             vec![
-                denied("hypen:storage/app@0.1.0", ManifestGrant::Storage(StorageScope::App)),
-                denied("hypen:storage/cloud@0.1.0", ManifestGrant::Storage(StorageScope::Cloud)),
+                denied(
+                    "hypen:storage/app@0.1.0",
+                    ManifestGrant::Storage(StorageScope::App),
+                ),
+                denied(
+                    "hypen:storage/cloud@0.1.0",
+                    ManifestGrant::Storage(StorageScope::Cloud),
+                ),
                 denied("wasi:http/types@0.2.10", ManifestGrant::Http),
                 denied("wasi:http/outgoing-handler@0.2.10", ManifestGrant::Http),
             ]
@@ -498,8 +530,15 @@ mod tests {
             one_line(&e),
             "No handler registered for action: frobnicate; did you mean `counter:increment`?"
         );
-        let e = RuntimeError::UnknownAction { name: "x".into(), candidates: vec![], engine: engine() };
-        assert_eq!(e.to_string(), "No handler registered for action: frobnicate");
+        let e = RuntimeError::UnknownAction {
+            name: "x".into(),
+            candidates: vec![],
+            engine: engine(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "No handler registered for action: frobnicate"
+        );
     }
 
     #[test]
@@ -509,7 +548,10 @@ mod tests {
             "missing.wasm",
             std::io::Error::new(std::io::ErrorKind::NotFound, "No such file"),
         );
-        assert_eq!(render(&e), "error: cannot read missing.wasm\n  caused by: No such file");
+        assert_eq!(
+            render(&e),
+            "error: cannot read missing.wasm\n  caused by: No such file"
+        );
         assert_eq!(e.exit_code(), 1);
     }
 
@@ -517,7 +559,10 @@ mod tests {
     fn usage_errors_exit_with_2_and_dispatch_errors_keep_the_engine_text() {
         assert_eq!(RuntimeError::usage("unknown flag: --x").exit_code(), 2);
         let e = RuntimeError::Dispatch(EngineError::ActionNotFound("frobnicate".into()));
-        assert_eq!(e.to_string(), "No handler registered for action: frobnicate");
+        assert_eq!(
+            e.to_string(),
+            "No handler registered for action: frobnicate"
+        );
     }
 
     #[test]
@@ -536,7 +581,9 @@ mod tests {
         // With the host's death reason, the summary says what killed it.
         let e = RuntimeError::ModuleCrashed {
             scopes: vec!["limits".into()],
-            reasons: vec!["module 'limits' export `dispatch` exceeded its 100 ms CPU budget".into()],
+            reasons: vec![
+                "module 'limits' export `dispatch` exceeded its 100 ms CPU budget".into(),
+            ],
             source: EngineError::ModuleError("x".into()),
         };
         assert_eq!(

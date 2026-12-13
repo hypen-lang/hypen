@@ -29,10 +29,10 @@ use std::fmt;
 
 // Storage backend shared by the wasmtime hosts (the bridged host keeps
 // storage on the JS side).
-#[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
-mod kv;
 mod aliases;
 mod http;
+#[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+mod kv;
 mod registry;
 pub use aliases::ScopeAliases;
 pub use http::{
@@ -62,9 +62,9 @@ pub use dual::{detect_abi, DualHost, ModuleAbi};
 #[cfg(all(feature = "module-loader-bridged", target_arch = "wasm32"))]
 mod bridged_host;
 #[cfg(all(feature = "module-loader-bridged", target_arch = "wasm32"))]
-pub use bridged_host::{BridgedHost, JsModuleHost};
-#[cfg(all(feature = "module-loader-bridged", target_arch = "wasm32"))]
 pub(crate) use bridged_host::describe_js_error;
+#[cfg(all(feature = "module-loader-bridged", target_arch = "wasm32"))]
+pub use bridged_host::{BridgedHost, JsModuleHost};
 
 /// Opaque handle to a live module instance held by a [`ModuleHost`].
 ///
@@ -116,9 +116,15 @@ pub enum LogLevel {
 /// runtime performs it inside the call (`wasmtime-wasi-http` natively).
 #[derive(Debug, Clone)]
 pub enum Effect {
-    Delay { ms: u32, then: String },
+    Delay {
+        ms: u32,
+        then: String,
+    },
     Navigate(String),
-    Log { level: LogLevel, message: String },
+    Log {
+        level: LogLevel,
+        message: String,
+    },
     /// Perform this request, then report how it ended with
     /// `Engine::complete_http_request(effect.id, outcome)` — exactly once.
     Http(HttpEffect),

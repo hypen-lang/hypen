@@ -1407,30 +1407,43 @@ fn aliased_pricing(reads: &[&str], dispatches: &[&str]) -> ModuleGrants {
 #[test]
 fn a_sibling_snapshot_goes_over_under_the_modules_own_name() {
     let mut fx = Fixture::new();
-    fx.module("cart", &[], ModuleGrants::none(), |_| Ok(with_state(json!({ "who": "app" }))));
+    fx.module("cart", &[], ModuleGrants::none(), |_| {
+        Ok(with_state(json!({ "who": "app" })))
+    });
     fx.module("acme__cart", &["set"], ModuleGrants::none(), |_| {
         Ok(with_state(json!({ "who": "package" })))
     });
     fx.dispatch("acme__cart", "set").unwrap();
-    fx.module("pricing", &["price"], aliased_pricing(&["cart"], &[]), |_| {
-        Ok(ReducerOutput::default())
-    });
+    fx.module(
+        "pricing",
+        &["price"],
+        aliased_pricing(&["cart"], &[]),
+        |_| Ok(ReducerOutput::default()),
+    );
     fx.dispatch("pricing", "price").unwrap();
 
     let seen = fx.script.lock().unwrap().seen.last().cloned().unwrap();
-    assert_eq!(seen.siblings, [("cart".to_string(), json!({ "who": "package" }))]);
+    assert_eq!(
+        seen.siblings,
+        [("cart".to_string(), json!({ "who": "package" }))]
+    );
 
     // The encoded-state cache is keyed by scope, not by the alias: a second
     // call is handed the same (non-empty) bytes.
     fx.dispatch("pricing", "price").unwrap();
     let seen = fx.script.lock().unwrap().seen.last().cloned().unwrap();
-    assert_eq!(seen.siblings, [("cart".to_string(), json!({ "who": "package" }))]);
+    assert_eq!(
+        seen.siblings,
+        [("cart".to_string(), json!({ "who": "package" }))]
+    );
 }
 
 #[test]
 fn a_cross_dispatch_to_an_aliased_name_runs_in_the_scope_it_stands_for() {
     let mut fx = Fixture::new();
-    let app_cart = fx.module("cart", &["add"], ModuleGrants::none(), |_| Ok(Default::default()));
+    let app_cart = fx.module("cart", &["add"], ModuleGrants::none(), |_| {
+        Ok(Default::default())
+    });
     let pkg_cart = fx.module("acme__cart", &["add"], ModuleGrants::none(), |_| {
         Ok(Default::default())
     });
@@ -1448,18 +1461,28 @@ fn a_cross_dispatch_to_an_aliased_name_runs_in_the_scope_it_stands_for() {
 #[test]
 fn the_scopes_real_name_is_not_a_name_the_module_was_granted() {
     let mut fx = Fixture::new();
-    fx.module("acme__cart", &["add"], ModuleGrants::none(), |_| Ok(Default::default()));
-    fx.module("pricing", &["go"], aliased_pricing(&["cart"], &["cart"]), |_| {
-        let mut out = cross("acme__cart", "add");
-        out.subscribe_requests = subscribe("acme__cart", "", "go").subscribe_requests;
-        Ok(out)
+    fx.module("acme__cart", &["add"], ModuleGrants::none(), |_| {
+        Ok(Default::default())
     });
+    fx.module(
+        "pricing",
+        &["go"],
+        aliased_pricing(&["cart"], &["cart"]),
+        |_| {
+            let mut out = cross("acme__cart", "add");
+            out.subscribe_requests = subscribe("acme__cart", "", "go").subscribe_requests;
+            Ok(out)
+        },
+    );
     let message = message(fx.dispatch("pricing", "go"));
     assert!(
         message.contains("'pricing' has no `dispatches` grant on 'acme__cart'"),
         "{message}"
     );
-    assert!(message.contains("no `reads` grant on 'acme__cart'"), "{message}");
+    assert!(
+        message.contains("no `reads` grant on 'acme__cart'"),
+        "{message}"
+    );
     assert_eq!(fx.report().failure_count(), 2);
 }
 
@@ -1467,7 +1490,9 @@ fn the_scopes_real_name_is_not_a_name_the_module_was_granted() {
 fn a_failure_behind_an_alias_names_both_the_scope_and_the_modules_name_for_it() {
     let mut fx = Fixture::new();
     // The alias points at a scope nothing is registered under.
-    fx.module("pricing", &["go"], aliased_pricing(&[], &["cart"]), |_| Ok(cross("cart", "add")));
+    fx.module("pricing", &["go"], aliased_pricing(&[], &["cart"]), |_| {
+        Ok(cross("cart", "add"))
+    });
     assert_eq!(
         message(fx.dispatch("pricing", "go")),
         "module cascade from [pricing] go finished with 1 failure(s):\n  - [acme__cart] 'add' \
@@ -1493,17 +1518,24 @@ fn a_failure_behind_an_alias_names_both_the_scope_and_the_modules_name_for_it() 
 #[test]
 fn a_subscription_to_an_aliased_name_watches_the_scope_it_stands_for() {
     let mut fx = Fixture::new();
-    fx.module("cart", &["set"], ModuleGrants::none(), |_| Ok(with_state(json!({ "n": 1 }))));
+    fx.module("cart", &["set"], ModuleGrants::none(), |_| {
+        Ok(with_state(json!({ "n": 1 })))
+    });
     fx.module("acme__cart", &["set"], ModuleGrants::none(), |_| {
         Ok(with_state(json!({ "n": 2 })))
     });
-    let pricing = fx.module("pricing", &["changed"], aliased_pricing(&["cart"], &[]), |seen| {
-        Ok(if seen.action == ACTIVATED {
-            subscribe("Cart", "n", "changed")
-        } else {
-            ReducerOutput::default()
-        })
-    });
+    let pricing = fx.module(
+        "pricing",
+        &["changed"],
+        aliased_pricing(&["cart"], &[]),
+        |seen| {
+            Ok(if seen.action == ACTIVATED {
+                subscribe("Cart", "n", "changed")
+            } else {
+                ReducerOutput::default()
+            })
+        },
+    );
     fx.lifecycle("pricing", LifecycleHook::Activated).unwrap();
     fx.calls();
 
@@ -1571,7 +1603,14 @@ fn an_invalid_alias_table_wires_nothing() {
         .with_aliases([("cart", "basket")].into_iter().collect());
     let (hosted, mut ctx) = fx.parts();
     let error = hosted
-        .register(&mut ctx, "pricing", ModuleInstanceId(9), vec![], grants, json!({}))
+        .register(
+            &mut ctx,
+            "pricing",
+            ModuleInstanceId(9),
+            vec![],
+            grants,
+            json!({}),
+        )
         .unwrap_err();
     assert_eq!(
         error.to_string(),

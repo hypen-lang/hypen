@@ -65,7 +65,11 @@ impl ModuleHost for CounterHost {
     ) -> Result<ReducerOutput, HostError> {
         Ok(ReducerOutput::default())
     }
-    fn on_deactivated(&mut self, _: ModuleInstanceId, _: &[u8]) -> Result<ReducerOutput, HostError> {
+    fn on_deactivated(
+        &mut self,
+        _: ModuleInstanceId,
+        _: &[u8],
+    ) -> Result<ReducerOutput, HostError> {
         Ok(ReducerOutput::default())
     }
     fn on_destroyed(&mut self, _: ModuleInstanceId, _: &[u8]) -> Result<(), HostError> {
@@ -150,17 +154,23 @@ fn envelope(node: &str, action: &str) -> Action {
 }
 
 fn count(engine: &Engine, scope: &str) -> i64 {
-    engine.get_module_state(scope).unwrap()["count"].as_i64().unwrap()
+    engine.get_module_state(scope).unwrap()["count"]
+        .as_i64()
+        .unwrap()
 }
 
 #[test]
 fn ui_envelope_routes_to_the_module_owning_the_node() {
     let (mut engine, calls, node_a, node_b) = two_counters();
 
-    engine.dispatch_action(envelope(&node_b, "increment")).unwrap();
+    engine
+        .dispatch_action(envelope(&node_b, "increment"))
+        .unwrap();
     assert_eq!((count(&engine, "a"), count(&engine, "b")), (0, 10));
 
-    engine.dispatch_action(envelope(&node_a, "increment")).unwrap();
+    engine
+        .dispatch_action(envelope(&node_a, "increment"))
+        .unwrap();
     assert_eq!((count(&engine, "a"), count(&engine, "b")), (1, 10));
 
     // The module sees the bare action name, never the scoped wire name.
@@ -173,7 +183,9 @@ fn ui_envelope_routes_to_the_module_owning_the_node() {
 #[test]
 fn ui_envelope_for_an_action_the_module_does_not_export_fails_closed() {
     let (mut engine, calls, node_a, _) = two_counters();
-    let err = engine.dispatch_action(envelope(&node_a, "reset")).unwrap_err();
+    let err = engine
+        .dispatch_action(envelope(&node_a, "reset"))
+        .unwrap_err();
     assert!(matches!(err, EngineError::ActionNotFound(_)), "{err}");
     assert!(calls.lock().unwrap().is_empty());
 }
@@ -185,7 +197,10 @@ fn renderer_input_gets_no_qualifier_or_sender_shortcut() {
     // `scope:action` is just an (unknown) action name on this entry point.
     for name in ["b:increment", "B:increment", "a:b:increment"] {
         let err = engine.dispatch_action(Action::new(name)).unwrap_err();
-        assert!(matches!(err, EngineError::ActionNotFound(_)), "{name}: {err}");
+        assert!(
+            matches!(err, EngineError::ActionNotFound(_)),
+            "{name}: {err}"
+        );
     }
 
     // A claimed sender node is not a routing authority: the name is still
@@ -195,8 +210,14 @@ fn renderer_input_gets_no_qualifier_or_sender_shortcut() {
         .dispatch_action(Action::new("increment").with_sender(node_a))
         .unwrap_err();
     assert!(matches!(err, EngineError::ModuleError(_)), "{err}");
-    let err = engine.dispatch_action(Action::new("increment")).unwrap_err();
-    assert!(err.to_string().contains("exported by multiple modules (a, b)"), "{err}");
+    let err = engine
+        .dispatch_action(Action::new("increment"))
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("exported by multiple modules (a, b)"),
+        "{err}"
+    );
 
     assert!(calls.lock().unwrap().is_empty());
     assert_eq!((count(&engine, "a"), count(&engine, "b")), (0, 0));
@@ -246,7 +267,10 @@ fn trusted_api_addresses_a_scope_directly() {
         let err = engine
             .dispatch_module_action(scope, name, json!(null))
             .unwrap_err();
-        assert!(matches!(err, EngineError::ActionNotFound(_)), "{scope}/{name}: {err}");
+        assert!(
+            matches!(err, EngineError::ActionNotFound(_)),
+            "{scope}/{name}: {err}"
+        );
     }
     assert_eq!(*calls.lock().unwrap(), vec![(1, "increment".to_string())]);
 }
@@ -341,13 +365,20 @@ impl ModuleHost for ResumeHost {
             .lock()
             .unwrap()
             .push(format!("on_activated:{}", state["count"]));
-        state["seen"].as_array_mut().unwrap().push(json!("activated"));
+        state["seen"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("activated"));
         Ok(ReducerOutput {
             state: Some(serde_json::to_vec(&state).unwrap()),
             ..Default::default()
         })
     }
-    fn on_deactivated(&mut self, _: ModuleInstanceId, _: &[u8]) -> Result<ReducerOutput, HostError> {
+    fn on_deactivated(
+        &mut self,
+        _: ModuleInstanceId,
+        _: &[u8],
+    ) -> Result<ReducerOutput, HostError> {
         Ok(ReducerOutput::default())
     }
     fn on_destroyed(&mut self, _: ModuleInstanceId, _: &[u8]) -> Result<(), HostError> {
@@ -370,7 +401,8 @@ fn a_module_registered_with_existing_state_is_not_initialised_again() {
         log: Arc::clone(&log),
     }));
     let host = engine.module_host_mut().unwrap();
-    host.register("cart", &[], ModuleManifest::default()).unwrap();
+    host.register("cart", &[], ModuleManifest::default())
+        .unwrap();
     let id = host.instantiate("cart").unwrap();
 
     engine
@@ -391,7 +423,12 @@ fn a_module_registered_with_existing_state_is_not_initialised_again() {
         .unwrap();
     assert_eq!(
         *log.lock().unwrap(),
-        ["register", "instantiate", "on_activated:41", "dispatch:increment"],
+        [
+            "register",
+            "instantiate",
+            "on_activated:41",
+            "dispatch:increment"
+        ],
         "init must not run for a resumed module"
     );
     assert_eq!(

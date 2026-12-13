@@ -64,7 +64,12 @@ pub struct FakeHandle {
 
 pub fn fake_host() -> (Box<dyn ModuleHost>, FakeHandle) {
     let state = Arc::new(Mutex::new(FakeState::default()));
-    (Box::new(FakeHost { state: Arc::clone(&state) }), FakeHandle { state })
+    (
+        Box::new(FakeHost {
+            state: Arc::clone(&state),
+        }),
+        FakeHandle { state },
+    )
 }
 
 impl FakeHandle {
@@ -74,7 +79,13 @@ impl FakeHandle {
     }
 
     pub fn instances_of(&self, module: &str) -> usize {
-        self.state.lock().unwrap().live.values().filter(|m| *m == module).count()
+        self.state
+            .lock()
+            .unwrap()
+            .live
+            .values()
+            .filter(|m| *m == module)
+            .count()
     }
 
     pub fn fail_init(&self, module: &str, fail: bool) {
@@ -87,7 +98,11 @@ impl FakeHandle {
     }
 
     pub fn fail_instantiate(&self, module: &str) {
-        self.state.lock().unwrap().fail_instantiate.insert(module.to_string());
+        self.state
+            .lock()
+            .unwrap()
+            .fail_instantiate
+            .insert(module.to_string());
     }
 
     /// Answer `instance_status` like a real host from now on.
@@ -96,7 +111,11 @@ impl FakeHandle {
     }
 
     pub fn fail_on_destroyed(&self, module: &str) {
-        self.state.lock().unwrap().fail_on_destroyed.insert(module.to_string());
+        self.state
+            .lock()
+            .unwrap()
+            .fail_on_destroyed
+            .insert(module.to_string());
     }
 
     /// The modules whose `on_destroyed` hook ran, in order.
@@ -122,7 +141,11 @@ impl FakeHost {
         if state.dead.contains(&id.0) {
             return Err(HostError::DeadInstance);
         }
-        state.live.get(&id.0).cloned().ok_or(HostError::DeadInstance)
+        state
+            .live
+            .get(&id.0)
+            .cloned()
+            .ok_or(HostError::DeadInstance)
     }
 }
 
@@ -164,7 +187,11 @@ impl ModuleHost for FakeHost {
     fn destroy(&mut self, id: ModuleInstanceId) -> Result<(), HostError> {
         let mut state = self.state.lock().unwrap();
         state.dead.remove(&id.0);
-        state.live.remove(&id.0).map(|_| ()).ok_or(HostError::DeadInstance)
+        state
+            .live
+            .remove(&id.0)
+            .map(|_| ())
+            .ok_or(HostError::DeadInstance)
     }
 
     fn init(&mut self, id: ModuleInstanceId, config: &[u8]) -> Result<Vec<u8>, HostError> {
@@ -198,7 +225,10 @@ impl ModuleHost for FakeHost {
                 current["count"] = json!(0);
                 output.state = Some(current.to_string().into_bytes());
             }
-            "delay" => output.effects.push(Effect::Delay { ms: 0, then: "increment".into() }),
+            "delay" => output.effects.push(Effect::Delay {
+                ms: 0,
+                then: "increment".into(),
+            }),
             "nav" => output.effects.push(Effect::Navigate("/next".into())),
             "fail" => return Err(HostError::ModuleError("reducer said no".into())),
             "crash" => {
@@ -245,7 +275,9 @@ impl ModuleHost for FakeHost {
             return InstanceStatus::Unknown;
         }
         if state.dead.contains(&id.0) {
-            InstanceStatus::Dead { reason: Some("fake: export `dispatch` trapped".into()) }
+            InstanceStatus::Dead {
+                reason: Some("fake: export `dispatch` trapped".into()),
+            }
         } else if state.live.contains_key(&id.0) {
             InstanceStatus::Live
         } else {
@@ -266,9 +298,19 @@ impl ModuleHost for FakeHost {
 
     fn actions(&mut self, id: ModuleInstanceId) -> Result<Vec<String>, HostError> {
         let module = self.alive(id)?;
-        let mut actions: Vec<String> =
-            ["increment", "delay", "nav", "fail", "crash"].iter().map(|s| s.to_string()).collect();
-        if self.state.lock().unwrap().registered.get(&module).map(Vec::as_slice) == Some(b"v2") {
+        let mut actions: Vec<String> = ["increment", "delay", "nav", "fail", "crash"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        if self
+            .state
+            .lock()
+            .unwrap()
+            .registered
+            .get(&module)
+            .map(Vec::as_slice)
+            == Some(b"v2")
+        {
             actions.push("reset".into());
         }
         Ok(actions)

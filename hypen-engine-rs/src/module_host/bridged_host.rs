@@ -30,8 +30,7 @@ use wasm_bindgen::prelude::*;
 
 use super::{
     Effect, HostAction, HostError, HttpRequest, LogLevel, ModuleHost, ModuleInstanceId,
-    ModuleManifest, QueuedHttpRequest, ReducerOutput, SiblingState, StorageScope,
-    SubscribeRequest,
+    ModuleManifest, QueuedHttpRequest, ReducerOutput, SiblingState, StorageScope, SubscribeRequest,
 };
 
 #[wasm_bindgen]
@@ -404,7 +403,11 @@ impl ModuleHost for BridgedHost {
             reads: &manifest.reads,
             dispatches: &manifest.dispatches,
             http: manifest.grants_http(),
-            http_hosts: manifest.http_hosts.iter().map(ToString::to_string).collect(),
+            http_hosts: manifest
+                .http_hosts
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         };
         let manifest_js = to_js(&wire)?;
         self.js

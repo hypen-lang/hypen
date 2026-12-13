@@ -17,8 +17,7 @@ use hypen_engine::module_host::{
     DeniedCapability, DualHost, Effect, HostAction, HostError, HostPattern, HttpEffect,
     HttpFailure, HttpFailureKind, HttpOutcome, HttpRequest, HttpResponse, ManifestGrant,
     ModuleHost, ModuleInstanceId, ModuleManifest, QueuedHttpRequest, ReducerOutput, WasmtimeHost,
-    WasmtimeHostAsync,
-    MAX_HTTP_REQUESTS_PER_CALL,
+    WasmtimeHostAsync, MAX_HTTP_REQUESTS_PER_CALL,
 };
 use hypen_engine::{Engine, ModuleGrants};
 use serde_json::{json, Value};
@@ -32,7 +31,10 @@ fn http_only(name: &str, hosts: &[&str]) -> ModuleManifest {
     ModuleManifest {
         name: name.into(),
         http: true,
-        http_hosts: hosts.iter().map(|h| h.parse::<HostPattern>().unwrap()).collect(),
+        http_hosts: hosts
+            .iter()
+            .map(|h| h.parse::<HostPattern>().unwrap())
+            .collect(),
         ..ModuleManifest::default()
     }
 }
@@ -55,7 +57,10 @@ impl Guest {
 
     fn dispatch(&mut self, action: &str, payload: Value) -> ReducerOutput {
         let action = HostAction::new(action, payload.to_string().into_bytes());
-        let output = self.host.dispatch(self.id, &self.state, action, &[]).unwrap();
+        let output = self
+            .host
+            .dispatch(self.id, &self.state, action, &[])
+            .unwrap();
         if let Some(state) = &output.state {
             self.state.clone_from(state);
         }
@@ -129,10 +134,22 @@ fn requests_are_bounded_per_call_and_malformed_ones_are_refused_at_send() {
 
     for (case, expected) in [
         ("url", "invalid-request: invalid url: contains a space"),
-        ("scheme", "invalid-request: invalid url: must be absolute and start with http:// or https://"),
-        ("header", "invalid-request: header 'Host' is set by the host"),
-        ("method", "invalid-request: method 'GET /smuggled' is not an HTTP token"),
-        ("body", "limit-exceeded: body of 1048577 bytes exceeds the 1048576-byte limit"),
+        (
+            "scheme",
+            "invalid-request: invalid url: must be absolute and start with http:// or https://",
+        ),
+        (
+            "header",
+            "invalid-request: header 'Host' is set by the host",
+        ),
+        (
+            "method",
+            "invalid-request: method 'GET /smuggled' is not an HTTP token",
+        ),
+        (
+            "body",
+            "limit-exceeded: body of 1048577 bytes exceeds the 1048576-byte limit",
+        ),
         ("timeout", "invalid-request: timeout-ms is 0"),
     ] {
         let output = guest.dispatch("bad", json!({ "case": case }));
@@ -158,19 +175,29 @@ fn the_allowlist_is_checked_at_send_and_names_the_host() {
         "http://127.0.0.1:8080/health",
     ] {
         let output = guest.dispatch("get", json!({ "url": allowed }));
-        assert_eq!(output.http_requests.len(), 1, "{allowed}: {}", guest.send_error());
+        assert_eq!(
+            output.http_requests.len(),
+            1,
+            "{allowed}: {}",
+            guest.send_error()
+        );
     }
     for (refused, host) in [
         ("https://evil.test/", "evil.test:443"),
         ("https://example.com/", "example.com:443"),
         ("http://127.0.0.1:9090/", "127.0.0.1:9090"),
-        ("http://api.example.com.evil.test/", "api.example.com.evil.test:80"),
+        (
+            "http://api.example.com.evil.test/",
+            "api.example.com.evil.test:80",
+        ),
     ] {
         let output = guest.dispatch("get", json!({ "url": refused }));
         assert!(output.http_requests.is_empty(), "{refused} was queued");
         assert_eq!(
             guest.send_error(),
-            format!("permission-denied: host '{host}' is not in the manifest's `httpHosts` allowlist")
+            format!(
+                "permission-denied: host '{host}' is not in the manifest's `httpHosts` allowlist"
+            )
         );
     }
 }
@@ -189,7 +216,10 @@ fn nothing_can_be_queued_from_init() {
 fn importing_the_interface_without_the_http_grant_is_a_link_time_denial() {
     fn check(host: &mut dyn ModuleHost) {
         // Everything except `http`.
-        let no_http = ModuleManifest { http: false, ..ModuleManifest::all("m") };
+        let no_http = ModuleManifest {
+            http: false,
+            ..ModuleManifest::all("m")
+        };
         host.register("m", DEFERRED, no_http).unwrap();
         let err = host.instantiate("m").unwrap_err();
         assert!(matches!(err, HostError::Instantiate(_)), "{err}");
@@ -207,14 +237,20 @@ fn importing_the_interface_without_the_http_grant_is_a_link_time_denial() {
         );
 
         // `httpHosts` alone grants nothing: `http` is the master switch.
-        let hosts_only = ModuleManifest { http: false, ..http_only("m", &["h.test"]) };
+        let hosts_only = ModuleManifest {
+            http: false,
+            ..http_only("m", &["h.test"])
+        };
         host.register("m", DEFERRED, hosts_only).unwrap();
         assert!(host.instantiate("m").is_err());
 
         host.register("m", DEFERRED, http_only("m", &[])).unwrap();
         assert!(host.denied_capabilities("m").is_empty());
         let id = host.instantiate("m").unwrap();
-        assert_eq!(host.actions(id).unwrap(), ["get", "fetched", "flood", "bad"]);
+        assert_eq!(
+            host.actions(id).unwrap(),
+            ["get", "fetched", "flood", "bad"]
+        );
     }
     check(&mut WasmtimeHost::new().unwrap());
     check(&mut DualHost::new().unwrap());
@@ -225,11 +261,17 @@ fn importing_the_interface_without_the_http_grant_is_a_link_time_denial() {
 #[test]
 fn components_that_do_not_import_the_interface_are_unaffected() {
     let mut host = WasmtimeHost::new().unwrap();
-    host.register("counter", COUNTER, ModuleManifest::all("counter")).unwrap();
+    host.register("counter", COUNTER, ModuleManifest::all("counter"))
+        .unwrap();
     let id = host.instantiate("counter").unwrap();
     let state = host.init(id, b"{}").unwrap();
     let output = host
-        .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("increment", b"{}".to_vec()),
+            &[],
+        )
         .unwrap();
     assert!(output.http_requests.is_empty());
     assert!(output.state.is_some());
@@ -243,7 +285,8 @@ fn components_that_do_not_import_the_interface_are_unaffected() {
 #[test]
 fn the_async_abi_queues_and_completes_the_same_way() {
     fn check(host: &mut dyn ModuleHost) {
-        host.register("m", DEFERRED_ASYNC, ModuleManifest::default()).unwrap();
+        host.register("m", DEFERRED_ASYNC, ModuleManifest::default())
+            .unwrap();
         assert_eq!(
             host.denied_capabilities("m"),
             vec![DeniedCapability {
@@ -251,26 +294,43 @@ fn the_async_abi_queues_and_completes_the_same_way() {
                 grant: ManifestGrant::Http,
             }]
         );
-        assert!(matches!(host.instantiate("m"), Err(HostError::Instantiate(_))));
+        assert!(matches!(
+            host.instantiate("m"),
+            Err(HostError::Instantiate(_))
+        ));
 
-        host.register("m", DEFERRED_ASYNC, http_only("m", &["*.example.com"])).unwrap();
+        host.register("m", DEFERRED_ASYNC, http_only("m", &["*.example.com"]))
+            .unwrap();
         let id = host.instantiate("m").unwrap();
         let state = host.init(id, b"{}").unwrap();
         let get = |url: &str| {
-            HostAction::new("get", json!({ "url": url, "tag": "t" }).to_string().into_bytes())
+            HostAction::new(
+                "get",
+                json!({ "url": url, "tag": "t" }).to_string().into_bytes(),
+            )
         };
 
-        let output = host.dispatch(id, &state, get("https://api.example.com/x"), &[]).unwrap();
+        let output = host
+            .dispatch(id, &state, get("https://api.example.com/x"), &[])
+            .unwrap();
         assert_eq!(output.http_requests.len(), 1);
-        assert_eq!(output.http_requests[0].request.url, "https://api.example.com/x");
+        assert_eq!(
+            output.http_requests[0].request.url,
+            "https://api.example.com/x"
+        );
         assert_eq!(output.http_requests[0].then, "fetched");
         assert_eq!(output.http_requests[0].tag.as_deref(), Some("t"));
 
-        let output = host.dispatch(id, &state, get("https://evil.test/"), &[]).unwrap();
+        let output = host
+            .dispatch(id, &state, get("https://evil.test/"), &[])
+            .unwrap();
         assert!(output.http_requests.is_empty());
         let told: Value = serde_json::from_slice(&output.state.unwrap()).unwrap();
         let told = told["sendError"].as_str().unwrap();
-        assert!(told.contains("PermissionDenied") && told.contains("'evil.test:443'"), "{told}");
+        assert!(
+            told.contains("PermissionDenied") && told.contains("'evil.test:443'"),
+            "{told}"
+        );
 
         // The completion, as the engine would dispatch it.
         let payload = HttpOutcome::Response(HttpResponse {
@@ -279,7 +339,9 @@ fn the_async_abi_queues_and_completes_the_same_way() {
             body: b"made".to_vec(),
         })
         .into_payload(Some("t"));
-        let output = host.dispatch(id, &state, HostAction::new("fetched", payload), &[]).unwrap();
+        let output = host
+            .dispatch(id, &state, HostAction::new("fetched", payload), &[])
+            .unwrap();
         let state: Value = serde_json::from_slice(&output.state.unwrap()).unwrap();
         assert_eq!(
             state["last"],
@@ -339,7 +401,11 @@ fn the_allowlist_also_gates_blocking_wasi_http_requests() {
     // The same host on another port is not this host either.
     let state = fetch(http_only("fetcher", &["127.0.0.1:1"]));
     assert!(!state["error"].is_null(), "{state}");
-    assert_eq!(*hits.lock().unwrap(), 0, "a denied request reached the network");
+    assert_eq!(
+        *hits.lock().unwrap(),
+        0,
+        "a denied request reached the network"
+    );
 
     // Allow-listed (exactly, and by an any-port pattern), or no list at all.
     for manifest in [
@@ -376,7 +442,9 @@ fn engine_with_fixture(manifest: ModuleManifest) -> (Engine, Outbox) {
     let id = host.instantiate("net").unwrap();
     let state: Value = serde_json::from_slice(&host.init(id, b"{}").unwrap()).unwrap();
     let actions = host.actions(id).unwrap();
-    engine.register_module_instance("net", id, actions, grants, state).unwrap();
+    engine
+        .register_module_instance("net", id, actions, grants, state)
+        .unwrap();
     (engine, outbox)
 }
 
@@ -424,7 +492,10 @@ fn a_request_round_trips_through_the_engine_and_a_completion_can_chain_another()
 
     // Binary body, non-2xx status.
     engine
-        .complete_http_request(second.id, response(503, "application/octet-stream", &[0xff, 0x00]))
+        .complete_http_request(
+            second.id,
+            response(503, "application/octet-stream", &[0xff, 0x00]),
+        )
         .unwrap();
     let state = engine.get_module_state("net").unwrap().clone();
     assert_eq!(state["last"]["status"], 503);
@@ -453,11 +524,18 @@ fn failures_reach_the_module_with_their_kind_and_tag() {
         (HttpFailureKind::InvalidResponse, "invalid-response"),
     ] {
         engine
-            .dispatch_module_action("net", "get", json!({ "url": "http://h.test/", "tag": wire }))
+            .dispatch_module_action(
+                "net",
+                "get",
+                json!({ "url": "http://h.test/", "tag": wire }),
+            )
             .unwrap();
         let (_, effect) = outbox.lock().unwrap().pop().unwrap();
         engine
-            .complete_http_request(effect.id, HttpOutcome::Failure(HttpFailure::new(kind, "why")))
+            .complete_http_request(
+                effect.id,
+                HttpOutcome::Failure(HttpFailure::new(kind, "why")),
+            )
             .unwrap();
         assert_eq!(
             engine.get_module_state("net").unwrap()["last"],
@@ -473,7 +551,8 @@ fn the_engine_refuses_a_then_the_module_does_not_export() {
         .dispatch_module_action("net", "bad", json!({ "case": "then" }))
         .unwrap_err();
     assert!(
-        err.to_string().contains("`then` 'not-an-action' is not an action of 'net'"),
+        err.to_string()
+            .contains("`then` 'not-an-action' is not an action of 'net'"),
         "{err}"
     );
     assert!(outbox.lock().unwrap().is_empty());

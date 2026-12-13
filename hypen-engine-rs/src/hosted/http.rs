@@ -155,9 +155,9 @@ impl HostedModules {
 
     /// How many requests `scope`'s current instance has in flight.
     pub(crate) fn http_in_flight(&self, scope: &str) -> usize {
-        self.registry
-            .resolve(scope)
-            .map_or(0, |(scope, module)| self.http.count_for(scope, module.wiring))
+        self.registry.resolve(scope).map_or(0, |(scope, module)| {
+            self.http.count_for(scope, module.wiring)
+        })
     }
 
     /// Whether the request in flight under `id` may be redirected to `url`:
@@ -265,7 +265,12 @@ impl HostedModules {
     }
 
     /// Record an admitted request as in flight and hand it to the embedder.
-    fn start_http_request(&mut self, scope: &ScopeName, queued: QueuedHttpRequest, admitted: Admitted) {
+    fn start_http_request(
+        &mut self,
+        scope: &ScopeName,
+        queued: QueuedHttpRequest,
+        admitted: Admitted,
+    ) {
         let QueuedHttpRequest { request, then, tag } = queued;
         let Admitted { url, grant, wiring } = admitted;
         let id = self.http.insert(Pending {

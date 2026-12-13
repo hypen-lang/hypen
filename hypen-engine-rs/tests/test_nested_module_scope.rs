@@ -40,7 +40,11 @@ fn texts(patches: &Arc<Mutex<Vec<Patch>>>) -> Vec<String> {
             }
             _ => None,
         })
-        .map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))
+        .map(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        })
         .collect()
 }
 
@@ -53,13 +57,19 @@ const INNER: &str = r#"module Inner { Text("inner=@{state.n}") }"#;
 #[test]
 fn module_inside_a_module_keeps_its_scope() {
     let (mut engine, patches) = engine_with(&[
-        ("Wrap", r#"module Wrap { Column { Text("wrap=@{state.w}") Inner {} } }"#),
+        (
+            "Wrap",
+            r#"module Wrap { Column { Text("wrap=@{state.w}") Inner {} } }"#,
+        ),
         ("Inner", INNER),
     ]);
     engine.set_module(ModuleInstance::new(Module::new("App"), json!({"a": 1})));
     state(&mut engine, "wrap", "Wrap", json!({"w": 2}));
     state(&mut engine, "inner", "Inner", json!({"n": 3}));
-    render(&mut engine, r#"module App { Column { Text("app=@{state.a}") Wrap {} } }"#);
+    render(
+        &mut engine,
+        r#"module App { Column { Text("app=@{state.a}") Wrap {} } }"#,
+    );
     assert_eq!(texts(&patches), ["app=1", "wrap=2", "inner=3"]);
 
     patches.lock().unwrap().clear();
@@ -74,7 +84,12 @@ fn seeded(components: &[(&str, &str)]) -> (Engine, Arc<Mutex<Vec<Patch>>>) {
         Module::new("App"),
         json!({"a": 1, "show": true, "rows": [{"id": "x"}, {"id": "y"}], "location": "/in"}),
     ));
-    state(&mut engine, "wrap", "Wrap", json!({"w": 2, "show": true, "rows": [{"id": "p"}], "location": "/in"}));
+    state(
+        &mut engine,
+        "wrap",
+        "Wrap",
+        json!({"w": 2, "show": true, "rows": [{"id": "p"}], "location": "/in"}),
+    );
     state(&mut engine, "mid", "Mid", json!({"m": 5}));
     state(&mut engine, "inner", "Inner", json!({"n": 3}));
     (engine, patches)
@@ -83,19 +98,37 @@ fn seeded(components: &[(&str, &str)]) -> (Engine, Arc<Mutex<Vec<Patch>>>) {
 #[test]
 fn three_modules_deep() {
     let (mut engine, patches) = seeded(&[
-        ("Wrap", r#"module Wrap { Column { Mid {} Text("wrap=@{state.w}") } }"#),
-        ("Mid", r#"module Mid { Column { Text("mid=@{state.m}") Inner {} Text("mid2=@{state.m}") } }"#),
+        (
+            "Wrap",
+            r#"module Wrap { Column { Mid {} Text("wrap=@{state.w}") } }"#,
+        ),
+        (
+            "Mid",
+            r#"module Mid { Column { Text("mid=@{state.m}") Inner {} Text("mid2=@{state.m}") } }"#,
+        ),
         ("Inner", INNER),
     ]);
-    render(&mut engine, r#"module App { Column { Wrap {} Text("app=@{state.a}") } }"#);
-    assert_eq!(texts(&patches), ["mid=5", "inner=3", "mid2=5", "wrap=2", "app=1"]);
+    render(
+        &mut engine,
+        r#"module App { Column { Wrap {} Text("app=@{state.a}") } }"#,
+    );
+    assert_eq!(
+        texts(&patches),
+        ["mid=5", "inner=3", "mid2=5", "wrap=2", "app=1"]
+    );
 }
 
 #[test]
 fn stateless_component_between_modules() {
     let (mut engine, patches) = seeded(&[
-        ("Wrap", r#"module Wrap { Card { Text("slot=@{state.w}") } }"#),
-        ("Card", r#"Column { Text("card=@{state.w}") Children() Inner {} }"#),
+        (
+            "Wrap",
+            r#"module Wrap { Card { Text("slot=@{state.w}") } }"#,
+        ),
+        (
+            "Card",
+            r#"Column { Text("card=@{state.w}") Children() Inner {} }"#,
+        ),
         ("Inner", INNER),
     ]);
     // Directly under the entry, and one module down.
@@ -181,8 +214,14 @@ fn slot_children_belong_to_the_module_they_are_passed_to() {
     // Unchanged contract (it held one level deep before): what a caller puts
     // in a module's slot is scoped to that module.
     let (mut engine, patches) = seeded(&[
-        ("Wrap", r#"module Wrap { Inner { Text("slot=@{state.n}") } }"#),
-        ("Inner", r#"module Inner { Column { Text("inner=@{state.n}") Children() } }"#),
+        (
+            "Wrap",
+            r#"module Wrap { Inner { Text("slot=@{state.n}") } }"#,
+        ),
+        (
+            "Inner",
+            r#"module Inner { Column { Text("inner=@{state.n}") Children() } }"#,
+        ),
     ]);
     render(&mut engine, r#"module App { Column { Wrap {} } }"#);
     assert_eq!(texts(&patches), ["inner=3", "slot=3"]);
@@ -201,7 +240,10 @@ fn every_nested_scope_is_discovered() {
     engine.set_module(ModuleInstance::new(Module::new("App"), json!({})));
     render(&mut engine, r#"module App { Column { Wrap {} } }"#);
     for scope in ["wrap", "mid", "inner"] {
-        assert!(engine.modules().contains_key(scope), "{scope} was not discovered");
+        assert!(
+            engine.modules().contains_key(scope),
+            "{scope} was not discovered"
+        );
     }
 }
 
@@ -319,7 +361,11 @@ fn a_cached_route_keeps_the_nested_modules_scope() {
         .iter()
         .any(|p| matches!(p, Patch::Attach { .. }));
     assert!(attached, "{:?}", patches.lock().unwrap());
-    assert_eq!(texts(&patches), Vec::<String>::new(), "nothing is re-created");
+    assert_eq!(
+        texts(&patches),
+        Vec::<String>::new(),
+        "nothing is re-created"
+    );
     patches.lock().unwrap().clear();
     engine.update_state(Some("inner"), json!({"n": 9}));
     // (The cached `/w` route is off screen now and, like any cached route,
@@ -353,7 +399,10 @@ fn a_module_passed_as_a_slot_child_keeps_its_scope() {
 #[test]
 fn reloading_the_inner_template_keeps_both_scopes() {
     let (mut engine, patches) = seeded(&[
-        ("Wrap", r#"module Wrap { Column { Text("wrap=@{state.w}") Inner {} } }"#),
+        (
+            "Wrap",
+            r#"module Wrap { Column { Text("wrap=@{state.w}") Inner {} } }"#,
+        ),
         ("Inner", INNER),
     ]);
     let app = r#"module App { Column { Wrap {} } }"#;
@@ -397,7 +446,10 @@ fn an_action_on_a_slot_child_goes_to_the_module_it_was_passed_to() {
             "Wrap",
             r#"module Wrap { Inner { Button { Text("slot") }.onClick(@actions.save) } }"#,
         ),
-        ("Inner", r#"module Inner { Column { Text("inner=@{state.n}") Children() } }"#),
+        (
+            "Inner",
+            r#"module Inner { Column { Text("inner=@{state.n}") Children() } }"#,
+        ),
     ]);
     let hits = Arc::new(Mutex::new(Vec::new()));
     for scope in ["wrap", "inner"] {

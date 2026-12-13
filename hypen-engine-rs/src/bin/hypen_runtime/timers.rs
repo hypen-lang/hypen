@@ -60,7 +60,11 @@ impl TimerQueue {
         *pending += 1;
         let seq = self.next_seq;
         self.next_seq += 1;
-        self.heap.push(Reverse(Entry { deadline, seq, fire }));
+        self.heap.push(Reverse(Entry {
+            deadline,
+            seq,
+            fire,
+        }));
         Ok(())
     }
 
@@ -68,7 +72,9 @@ impl TimerQueue {
     pub fn pop_due(&mut self, now: Instant) -> Vec<TimerFire> {
         let mut due = Vec::new();
         while self.heap.peek().is_some_and(|Reverse(e)| e.deadline <= now) {
-            let Some(Reverse(entry)) = self.heap.pop() else { break };
+            let Some(Reverse(entry)) = self.heap.pop() else {
+                break;
+            };
             if let Some(count) = self.pending.get_mut(&entry.fire.scope) {
                 *count -= 1;
                 if *count == 0 {
@@ -121,7 +127,9 @@ impl TimerHandle {
         // (≈49 days) cannot overflow it, but stay total anyway.
         let now = Instant::now();
         let deadline = now.checked_add(delay).unwrap_or(now);
-        let result = lock(&self.shared.state, "timer").queue.schedule(deadline, fire);
+        let result = lock(&self.shared.state, "timer")
+            .queue
+            .schedule(deadline, fire);
         self.shared.wake.notify_one();
         result
     }
@@ -141,19 +149,30 @@ impl Timers {
         F: Fn(TimerFire, &TimerHandle) + Send + 'static,
     {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { queue: TimerQueue::default(), stop: false }),
+            state: Mutex::new(State {
+                queue: TimerQueue::default(),
+                stop: false,
+            }),
             wake: Condvar::new(),
         });
         let worker = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("hypen-timers".into())
             .spawn(move || run(&TimerHandle { shared: worker }, on_fire))
-            .map_err(|source| RuntimeError::Thread { what: "timer", source })?;
-        Ok(Timers { shared, thread: Some(thread) })
+            .map_err(|source| RuntimeError::Thread {
+                what: "timer",
+                source,
+            })?;
+        Ok(Timers {
+            shared,
+            thread: Some(thread),
+        })
     }
 
     pub fn handle(&self) -> TimerHandle {
-        TimerHandle { shared: Arc::clone(&self.shared) }
+        TimerHandle {
+            shared: Arc::clone(&self.shared),
+        }
     }
 }
 
@@ -207,7 +226,10 @@ mod tests {
     use std::sync::mpsc;
 
     fn fire(scope: &str, action: &str) -> TimerFire {
-        TimerFire { scope: scope.into(), action: action.into() }
+        TimerFire {
+            scope: scope.into(),
+            action: action.into(),
+        }
     }
 
     #[test]
@@ -222,8 +244,14 @@ mod tests {
 
         assert_eq!(q.next_deadline(), Some(t0 + ms(10)));
         assert!(q.pop_due(t0 + ms(9)).is_empty(), "nothing due yet");
-        assert_eq!(q.pop_due(t0 + ms(10)), vec![fire("a", "first"), fire("b", "second")]);
-        assert_eq!(q.pop_due(t0 + ms(100)), vec![fire("a", "third"), fire("a", "late")]);
+        assert_eq!(
+            q.pop_due(t0 + ms(10)),
+            vec![fire("a", "first"), fire("b", "second")]
+        );
+        assert_eq!(
+            q.pop_due(t0 + ms(100)),
+            vec![fire("a", "third"), fire("a", "late")]
+        );
         assert_eq!(q.next_deadline(), None);
         assert_eq!(q.len(), 0);
     }
@@ -241,7 +269,11 @@ mod tests {
                 if scope == "greedy" && limit == MAX_PENDING_PER_MODULE),
             "{err}"
         );
-        assert_eq!(q.len(), MAX_PENDING_PER_MODULE, "the refused timer was not queued");
+        assert_eq!(
+            q.len(),
+            MAX_PENDING_PER_MODULE,
+            "the refused timer was not queued"
+        );
 
         // The cap is per module…
         q.schedule(t0, fire("modest", "tick")).unwrap();
@@ -256,15 +288,21 @@ mod tests {
         let timers = Timers::start(move |f: TimerFire, handle: &TimerHandle| {
             // A fired timer schedules a follow-up, like a module's chained Delay.
             if f.action == "first" {
-                handle.schedule(Duration::ZERO, fire("m", "chained")).unwrap();
+                handle
+                    .schedule(Duration::ZERO, fire("m", "chained"))
+                    .unwrap();
             }
             tx.send(f).unwrap();
         })
         .unwrap();
         let handle = timers.handle();
 
-        handle.schedule(Duration::from_millis(40), fire("m", "second")).unwrap();
-        handle.schedule(Duration::from_millis(5), fire("m", "first")).unwrap();
+        handle
+            .schedule(Duration::from_millis(40), fire("m", "second"))
+            .unwrap();
+        handle
+            .schedule(Duration::from_millis(5), fire("m", "first"))
+            .unwrap();
 
         let wait = Duration::from_secs(5);
         assert_eq!(rx.recv_timeout(wait).unwrap().action, "first");
@@ -282,13 +320,23 @@ mod tests {
         .unwrap();
         let handle = timers.handle();
         // Far in the future: must not keep the process (or the join) waiting.
-        handle.schedule(Duration::from_secs(3600 * 24 * 49), fire("m", "never")).unwrap();
+        handle
+            .schedule(Duration::from_secs(3600 * 24 * 49), fire("m", "never"))
+            .unwrap();
 
         let started = Instant::now();
         drop(timers); // joins the thread
-        assert!(started.elapsed() < Duration::from_secs(5), "shutdown is prompt");
-        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err(), "nothing fired");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "shutdown is prompt"
+        );
+        assert!(
+            rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "nothing fired"
+        );
         // Scheduling after shutdown is harmless.
-        handle.schedule(Duration::ZERO, fire("m", "ignored")).unwrap();
+        handle
+            .schedule(Duration::ZERO, fire("m", "ignored"))
+            .unwrap();
     }
 }

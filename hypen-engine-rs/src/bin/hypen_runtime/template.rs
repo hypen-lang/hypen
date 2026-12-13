@@ -24,7 +24,9 @@ pub fn first_component(source: &str, origin: &str) -> Result<ComponentSpecificat
     doc.components
         .into_iter()
         .next()
-        .ok_or_else(|| RuntimeError::EmptyTemplate { origin: origin.to_string() })
+        .ok_or_else(|| RuntimeError::EmptyTemplate {
+            origin: origin.to_string(),
+        })
 }
 
 /// Parse `source` and lower its first component to engine IR.
@@ -45,20 +47,22 @@ fn ast_value_to_json(value: &AstValue) -> Value {
             Value::String(s.trim_matches(|c: char| c == '"' || c == '\'').to_string())
         }
         AstValue::Number(n) => {
-            let integral = n.fract() == 0.0
-                && n.is_finite()
-                && *n >= i64::MIN as f64
-                && *n <= i64::MAX as f64;
+            let integral =
+                n.fract() == 0.0 && n.is_finite() && *n >= i64::MIN as f64 && *n <= i64::MAX as f64;
             if integral {
                 Value::Number((*n as i64).into())
             } else {
-                serde_json::Number::from_f64(*n).map(Value::Number).unwrap_or(Value::Null)
+                serde_json::Number::from_f64(*n)
+                    .map(Value::Number)
+                    .unwrap_or(Value::Null)
             }
         }
         AstValue::Boolean(b) => Value::Bool(*b),
         AstValue::List(items) => Value::Array(items.iter().map(ast_value_to_json).collect()),
         AstValue::Map(map) => Value::Object(
-            map.iter().map(|(k, v)| (k.clone(), ast_value_to_json(v))).collect(),
+            map.iter()
+                .map(|(k, v)| (k.clone(), ast_value_to_json(v)))
+                .collect(),
         ),
         AstValue::Reference(r) | AstValue::DataSourceReference(r) => Value::String(r.clone()),
     }
@@ -124,8 +128,11 @@ mod tests {
 
     #[test]
     fn declaration_config_reads_module_args() {
-        let c = first_component("module Seeded(start: 7, label: \"hi\", on: true) { Text(\"x\") }", "t")
-            .unwrap();
+        let c = first_component(
+            "module Seeded(start: 7, label: \"hi\", on: true) { Text(\"x\") }",
+            "t",
+        )
+        .unwrap();
         assert_eq!(
             Value::Object(declaration_config(&c)),
             json!({ "start": 7, "label": "hi", "on": true })
@@ -166,7 +173,10 @@ mod tests {
     #[test]
     fn rename_root_renames_only_the_declaration() {
         let src = "module Counter { Text(\"Counter\") }";
-        assert_eq!(rename_root(src, "Counter__a"), "module Counter__a { Text(\"Counter\") }");
+        assert_eq!(
+            rename_root(src, "Counter__a"),
+            "module Counter__a { Text(\"Counter\") }"
+        );
         assert_eq!(rename_root("module {", "X"), "module {");
     }
 }

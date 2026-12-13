@@ -129,12 +129,17 @@ struct Permit(Arc<Limiter>);
 
 impl Limiter {
     fn new(max: usize) -> Arc<Self> {
-        Arc::new(Limiter { in_flight: AtomicUsize::new(0), max })
+        Arc::new(Limiter {
+            in_flight: AtomicUsize::new(0),
+            max,
+        })
     }
 
     fn acquire(self: &Arc<Self>) -> Option<Permit> {
         self.in_flight
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < self.max).then_some(n + 1))
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < self.max).then_some(n + 1)
+            })
             .ok()
             .map(|_| Permit(Arc::clone(self)))
     }
@@ -191,7 +196,10 @@ impl Reply {
             content_type: "text/plain",
             body: Vec::new(),
             headers: vec![
-                ("Access-Control-Allow-Methods", "GET, POST, OPTIONS".to_string()),
+                (
+                    "Access-Control-Allow-Methods",
+                    "GET, POST, OPTIONS".to_string(),
+                ),
                 ("Access-Control-Allow-Headers", "Content-Type".to_string()),
                 ("Access-Control-Max-Age", "600".to_string()),
             ],
@@ -201,7 +209,8 @@ impl Reply {
     /// Echo an allow-listed foreign origin. (No wildcard, ever.)
     fn with_cors(mut self, cors: Option<&Origin>) -> Self {
         if let Some(origin) = cors {
-            self.headers.push(("Access-Control-Allow-Origin", origin.as_str().to_string()));
+            self.headers
+                .push(("Access-Control-Allow-Origin", origin.as_str().to_string()));
             self.headers.push(("Vary", "Origin".to_string()));
         }
         self
@@ -233,7 +242,9 @@ fn error_object(error: &RuntimeError) -> Value {
         object["hint"] = Value::String(hint);
     }
     match error {
-        RuntimeError::ModuleCrashed { scopes, reasons, .. } => {
+        RuntimeError::ModuleCrashed {
+            scopes, reasons, ..
+        } => {
             object["scopes"] = json!(scopes);
             object["reasons"] = json!(reasons);
         }
@@ -262,10 +273,16 @@ pub fn serve(
     body_timeout: Option<Duration>,
 ) -> Result<(), RuntimeError> {
     let addr = format!("127.0.0.1:{port}");
-    let server = tiny_http::Server::http(&addr)
-        .map_err(|source| RuntimeError::Bind { addr: addr.clone(), source })?;
+    let server = tiny_http::Server::http(&addr).map_err(|source| RuntimeError::Bind {
+        addr: addr.clone(),
+        source,
+    })?;
     // `--serve 0` binds an ephemeral port; the policy needs the real one.
-    let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
+    let port = server
+        .server_addr()
+        .to_ip()
+        .map(|a| a.port())
+        .unwrap_or(port);
 
     // Background dispatches — a fired `Delay`, a completed deferred HTTP
     // request — go through the runtime and can each emit more of both, so the
@@ -296,9 +313,11 @@ pub fn serve(
     let _ = timers_for_http.set(timers.handle());
 
     // What the `on_activated` hooks of boot asked for.
-    runtime
-        .take_pending_effects()
-        .perform_in_background(&timers.handle(), &http.handle(), "[boot]");
+    runtime.take_pending_effects().perform_in_background(
+        &timers.handle(),
+        &http.handle(),
+        "[boot]",
+    );
 
     // Dropping the handle stops watching; keep it for the server's lifetime.
     let _watcher = reload::spawn_watcher(Arc::clone(&runtime))?;
@@ -321,7 +340,11 @@ pub fn serve(
             // `finish`, not `send`: the accept loop must not wait for the
             // body of a request it is turning away.
             let unread = unread_body(&request);
-            finish(request, Reply::error(&RequestError::Busy { what: "requests" }.into()), unread);
+            finish(
+                request,
+                Reply::error(&RequestError::Busy { what: "requests" }.into()),
+                unread,
+            );
             continue;
         };
         let context = Arc::clone(&context);
@@ -463,7 +486,10 @@ fn reason_phrase(status: u16) -> &'static str {
 fn read_body_within(mut request: tiny_http::Request, timeout: Duration) -> Option<BodyResult> {
     // The common case — a small body `tiny_http` already holds, or none —
     // cannot wait on the client, and needs no helper thread.
-    let chunked = request.headers().iter().any(|h| h.field.equiv("Transfer-Encoding"));
+    let chunked = request
+        .headers()
+        .iter()
+        .any(|h| h.field.equiv("Transfer-Encoding"));
     if unread_body(&request) == 0 && !chunked {
         let body = request::read_body(request.as_reader(), request::MAX_BODY_BYTES);
         return Some((request, body));
@@ -473,16 +499,22 @@ fn read_body_within(mut request: tiny_http::Request, timeout: Duration) -> Optio
     // is still waiting, so the request is always owned by exactly one side —
     // it can neither be answered twice nor dropped unanswered.
     let (done, wait) = std::sync::mpsc::sync_channel::<BodyResult>(0);
-    let helper = std::thread::Builder::new().name("hypen-body".into()).spawn(move || {
-        let body = request::read_body(request.as_reader(), request::MAX_BODY_BYTES);
-        if let Err(std::sync::mpsc::SendError((request, body))) = done.send((request, body)) {
-            // The handler gave up on us. Tell the client, if it still
-            // listens; this thread is already the one that waits.
-            let timeout = RuntimeError::from(RequestError::BodyTimeout { limit: timeout });
-            let unread = if body.is_ok() { 0 } else { unread_body(&request) };
-            finish(request, Reply::error(&timeout), unread);
-        }
-    });
+    let helper = std::thread::Builder::new()
+        .name("hypen-body".into())
+        .spawn(move || {
+            let body = request::read_body(request.as_reader(), request::MAX_BODY_BYTES);
+            if let Err(std::sync::mpsc::SendError((request, body))) = done.send((request, body)) {
+                // The handler gave up on us. Tell the client, if it still
+                // listens; this thread is already the one that waits.
+                let timeout = RuntimeError::from(RequestError::BodyTimeout { limit: timeout });
+                let unread = if body.is_ok() {
+                    0
+                } else {
+                    unread_body(&request)
+                };
+                finish(request, Reply::error(&timeout), unread);
+            }
+        });
     if let Err(e) = helper {
         // The request went down with the closure; tiny_http answers a
         // dropped request with a 500 itself.
@@ -518,7 +550,11 @@ fn handle(context: &Context, request: tiny_http::Request, permit: Permit) {
             let refused = RequestError::InvalidRequest {
                 message: "GET /events takes no request body".to_string(),
             };
-            return finish(request, Reply::error(&refused.into()).with_cors(cors.as_ref()), unread);
+            return finish(
+                request,
+                Reply::error(&refused.into()).with_cors(cors.as_ref()),
+                unread,
+            );
         }
         return stream_events(context, request, cors.as_ref());
     }
@@ -531,7 +567,11 @@ fn handle(context: &Context, request: tiny_http::Request, permit: Permit) {
             Some((request, Ok(body))) => (request, body, 0),
             Some((request, Err(e))) => {
                 let unread = unread_body(&request);
-                return finish(request, Reply::error(&e.into()).with_cors(cors.as_ref()), unread);
+                return finish(
+                    request,
+                    Reply::error(&e.into()).with_cors(cors.as_ref()),
+                    unread,
+                );
             }
             // Returning drops `permit`: the stalled client stops counting
             // against the in-flight limit.
@@ -556,7 +596,10 @@ fn respond(context: &Context, route: Route, body: &[u8]) -> Result<Reply, Runtim
     match route {
         Route::Index => Ok(Reply::html(CLIENT_HTML)),
         Route::State => Ok(Reply::json(200, &context.runtime.state_envelope())),
-        Route::Patches => Ok(Reply::json(200, &patches_json(&context.runtime.tree_snapshot())?)),
+        Route::Patches => Ok(Reply::json(
+            200,
+            &patches_json(&context.runtime.tree_snapshot())?,
+        )),
         Route::Dispatch => {
             let dispatch = request::parse_dispatch(body)?;
             let mut outcome = context.runtime.dispatch(&dispatch);
@@ -583,7 +626,9 @@ fn respond(context: &Context, route: Route, body: &[u8]) -> Result<Reply, Runtim
             }
         }
         // Handled by `stream_events` before we get here.
-        Route::Events => Err(RuntimeError::Internal("SSE route reached the one-shot handler")),
+        Route::Events => Err(RuntimeError::Internal(
+            "SSE route reached the one-shot handler",
+        )),
     }
 }
 
@@ -593,14 +638,17 @@ fn patches_json(patches: &[hypen_engine::Patch]) -> Result<Value, RuntimeError> 
 }
 
 fn send(request: tiny_http::Request, reply: Reply) {
-    let mut response =
-        tiny_http::Response::from_data(reply.body).with_status_code(reply.status);
+    let mut response = tiny_http::Response::from_data(reply.body).with_status_code(reply.status);
     let fixed = [
         ("Content-Type", reply.content_type.to_string()),
         ("X-Content-Type-Options", "nosniff".to_string()),
         ("Cache-Control", "no-store".to_string()),
     ];
-    for (name, value) in fixed.iter().map(|(n, v)| (*n, v)).chain(reply.headers.iter().map(|(n, v)| (*n, v))) {
+    for (name, value) in fixed
+        .iter()
+        .map(|(n, v)| (*n, v))
+        .chain(reply.headers.iter().map(|(n, v)| (*n, v)))
+    {
         // Header names are constants and values are either constants or a
         // validated origin; a value tiny_http rejects is skipped, not fatal.
         if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
@@ -621,7 +669,15 @@ fn stream_events(context: &Context, request: tiny_http::Request, cors: Option<&O
     let subscription = match context.runtime.subscribe() {
         Ok(subscription) => subscription,
         Err(_) => {
-            return send(request, Reply::error(&RequestError::Busy { what: "event streams" }.into()));
+            return send(
+                request,
+                Reply::error(
+                    &RequestError::Busy {
+                        what: "event streams",
+                    }
+                    .into(),
+                ),
+            );
         }
     };
     let mut head = String::from(
@@ -640,7 +696,12 @@ fn stream_events(context: &Context, request: tiny_http::Request, cors: Option<&O
     head.push_str("\r\n: connected\n\n");
 
     let mut socket = request.into_writer();
-    let mut write = |bytes: &[u8]| socket.write_all(bytes).and_then(|()| socket.flush()).is_ok();
+    let mut write = |bytes: &[u8]| {
+        socket
+            .write_all(bytes)
+            .and_then(|()| socket.flush())
+            .is_ok()
+    };
     if !write(head.as_bytes()) {
         return;
     }
@@ -669,7 +730,10 @@ mod tests {
         let _b = limiter.acquire().expect("second slot");
         assert!(limiter.acquire().is_none(), "full");
         drop(a);
-        assert!(limiter.acquire().is_some(), "a dropped permit frees its slot");
+        assert!(
+            limiter.acquire().is_some(),
+            "a dropped permit frees its slot"
+        );
 
         // A handler that panics still releases its slot.
         let limiter = Limiter::new(1);
@@ -687,17 +751,29 @@ mod tests {
 
     #[test]
     fn request_errors_render_as_json_with_status_code_and_hint() {
-        let e: RuntimeError = RequestError::ForbiddenOrigin { origin: "https://evil.example".into() }.into();
+        let e: RuntimeError = RequestError::ForbiddenOrigin {
+            origin: "https://evil.example".into(),
+        }
+        .into();
         let reply = Reply::error(&e);
         assert_eq!(reply.status, 403);
         assert_eq!(reply.content_type, "application/json");
         let body = body_of(&reply);
         assert_eq!(body["error"]["code"], "forbidden_origin");
-        assert!(body["error"]["message"].as_str().unwrap().contains("https://evil.example"));
-        assert!(body["error"]["hint"].as_str().unwrap().contains("--allow-origin"));
+        assert!(body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("https://evil.example"));
+        assert!(body["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("--allow-origin"));
 
-        let e: RuntimeError =
-            RequestError::MethodNotAllowed { path: "/dispatch".into(), allow: "POST" }.into();
+        let e: RuntimeError = RequestError::MethodNotAllowed {
+            path: "/dispatch".into(),
+            allow: "POST",
+        }
+        .into();
         let reply = Reply::error(&e);
         assert_eq!(reply.status, 405);
         assert!(reply.headers.contains(&("Allow", "POST".to_string())));
@@ -707,10 +783,26 @@ mod tests {
     #[test]
     fn dispatch_errors_map_to_statuses() {
         let cases = [
-            (RuntimeError::Dispatch(EngineError::ActionNotFound("x".into())), 404, "action_not_found"),
-            (RuntimeError::Dispatch(EngineError::NotDeclared("x".into())), 403, "not_declared"),
-            (RuntimeError::Dispatch(EngineError::ModuleError("x".into())), 500, "module_error"),
-            (RuntimeError::Dispatch(EngineError::StateError("x".into())), 500, "engine_error"),
+            (
+                RuntimeError::Dispatch(EngineError::ActionNotFound("x".into())),
+                404,
+                "action_not_found",
+            ),
+            (
+                RuntimeError::Dispatch(EngineError::NotDeclared("x".into())),
+                403,
+                "not_declared",
+            ),
+            (
+                RuntimeError::Dispatch(EngineError::ModuleError("x".into())),
+                500,
+                "module_error",
+            ),
+            (
+                RuntimeError::Dispatch(EngineError::StateError("x".into())),
+                500,
+                "engine_error",
+            ),
             (
                 RuntimeError::ModuleCrashed {
                     scopes: vec!["limits".into()],
@@ -739,7 +831,10 @@ mod tests {
                 "action_not_found",
             ),
             (
-                RequestError::BodyTimeout { limit: Duration::from_millis(250) }.into(),
+                RequestError::BodyTimeout {
+                    limit: Duration::from_millis(250),
+                }
+                .into(),
                 408,
                 "request_timeout",
             ),
@@ -758,8 +853,14 @@ mod tests {
             object["reasons"],
             json!(["module 'limits' export `dispatch` trapped: unreachable"])
         );
-        assert!(object["message"].as_str().unwrap().contains("export `dispatch` trapped"));
-        assert!(object["message"].as_str().unwrap().contains("module trapped"));
+        assert!(object["message"]
+            .as_str()
+            .unwrap()
+            .contains("export `dispatch` trapped"));
+        assert!(object["message"]
+            .as_str()
+            .unwrap()
+            .contains("module trapped"));
         assert!(object["hint"].as_str().unwrap().contains("next action"));
     }
 
@@ -775,9 +876,15 @@ mod tests {
         assert_eq!(reply.status, 409);
         let body = body_of(&reply);
         assert_eq!(body["error"]["code"], "ambiguous_action");
-        assert_eq!(body["error"]["candidates"], json!(["app:increment", "counter:increment"]));
+        assert_eq!(
+            body["error"]["candidates"],
+            json!(["app:increment", "counter:increment"])
+        );
         let message = body["error"]["message"].as_str().unwrap();
-        assert!(message.contains("`app:increment`, `counter:increment`"), "{message}");
+        assert!(
+            message.contains("`app:increment`, `counter:increment`"),
+            "{message}"
+        );
         assert!(body["error"]["hint"].as_str().unwrap().contains("sender"));
 
         let unknown = RuntimeError::UnknownAction {
@@ -787,24 +894,40 @@ mod tests {
         };
         let body = body_of(&Reply::error(&unknown));
         assert_eq!(body["error"]["candidates"], json!(["counter:increment"]));
-        assert!(body["error"]["message"].as_str().unwrap().contains("did you mean `counter:increment`?"));
+        assert!(body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("did you mean `counter:increment`?"));
 
-        let timeout: RuntimeError = RequestError::BodyTimeout { limit: Duration::from_millis(250) }.into();
+        let timeout: RuntimeError = RequestError::BodyTimeout {
+            limit: Duration::from_millis(250),
+        }
+        .into();
         let body = body_of(&Reply::error(&timeout));
-        assert!(body["error"]["message"].as_str().unwrap().contains("within 250 ms"));
-        assert!(body["error"]["hint"].as_str().unwrap().contains("--request-timeout-ms"));
+        assert!(body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("within 250 ms"));
+        assert!(body["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("--request-timeout-ms"));
     }
 
     #[test]
     fn cors_headers_echo_only_the_allow_listed_origin() {
         let origin = Origin::parse("http://localhost:5173").unwrap();
         let reply = Reply::json(200, &json!({})).with_cors(Some(&origin));
-        assert!(reply
-            .headers
-            .contains(&("Access-Control-Allow-Origin", "http://localhost:5173".to_string())));
+        assert!(reply.headers.contains(&(
+            "Access-Control-Allow-Origin",
+            "http://localhost:5173".to_string()
+        )));
         assert!(reply.headers.contains(&("Vary", "Origin".to_string())));
         let reply = Reply::json(200, &json!({})).with_cors(None);
-        assert!(reply.headers.is_empty(), "no CORS header for same-origin / CLI callers");
+        assert!(
+            reply.headers.is_empty(),
+            "no CORS header for same-origin / CLI callers"
+        );
         assert!(Reply::preflight()
             .headers
             .iter()

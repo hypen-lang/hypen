@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use hypen_engine::module_host::{Effect, HttpEffect};
 
-use crate::sync::lock;
 use crate::http::{HttpJob, HttpPoolHandle};
+use crate::sync::lock;
 use crate::timers::{TimerFire, TimerHandle};
 
 /// Effects recorded by the engine's effect handler, awaiting a drain.
@@ -81,7 +81,10 @@ impl HostEffects {
     /// cap is logged and dropped; the rest are still scheduled.
     pub fn schedule_delays(&self, timers: &TimerHandle) {
         for d in &self.delays {
-            let fire = TimerFire { scope: d.scope.clone(), action: d.action.clone() };
+            let fire = TimerFire {
+                scope: d.scope.clone(),
+                action: d.action.clone(),
+            };
             if let Err(e) = timers.schedule(d.delay, fire) {
                 eprintln!("[timers] {e}");
             }
@@ -99,7 +102,12 @@ impl HostEffects {
     /// Perform everything a background dispatch (a fired timer, an HTTP
     /// completion) asked for; `source` names it in the log. Navigations have
     /// no response to ride on, so they are only logged.
-    pub fn perform_in_background(mut self, timers: &TimerHandle, pool: &HttpPoolHandle, source: &str) {
+    pub fn perform_in_background(
+        mut self,
+        timers: &TimerHandle,
+        pool: &HttpPoolHandle,
+        source: &str,
+    ) {
         self.schedule_delays(timers);
         self.start_http(pool);
         for path in &self.navigations {
@@ -117,8 +125,20 @@ mod tests {
     fn drain_sorts_effects_and_empties_the_outbox() {
         let outbox = EffectOutbox::default();
         outbox.push("app", &Effect::Navigate("/a".into()));
-        outbox.push("counter", &Effect::Delay { ms: 250, then: "tick".into() });
-        outbox.push("app", &Effect::Log { level: LogLevel::Info, message: "x".into() });
+        outbox.push(
+            "counter",
+            &Effect::Delay {
+                ms: 250,
+                then: "tick".into(),
+            },
+        );
+        outbox.push(
+            "app",
+            &Effect::Log {
+                level: LogLevel::Info,
+                message: "x".into(),
+            },
+        );
         outbox.push("app", &Effect::Navigate("/b".into()));
 
         let effects = outbox.drain();

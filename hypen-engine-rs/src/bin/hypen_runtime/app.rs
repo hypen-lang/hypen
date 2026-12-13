@@ -45,12 +45,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use hypen_engine::dispatch::Action;
+use hypen_engine::hosted::{FailureCause, HttpCompletionError, HttpDelivery};
 use hypen_engine::ir::ResolvedComponent;
 use hypen_engine::module_host::{
     ComponentCompiler, DualHost, Effect, HostConfig, HostError, HttpOutcome, HttpRequestId,
     InstanceStatus, ModuleHost, ModuleInstanceId, ModuleManifest,
 };
-use hypen_engine::hosted::{FailureCause, HttpCompletionError, HttpDelivery};
 use hypen_engine::{Engine, EngineError, ModuleGrants, Patch};
 use serde_json::{json, Map, Value};
 
@@ -100,11 +100,19 @@ impl DispatchRequest {
             // `__hypen_scoped:<scope>:<action>` and friends are engine wire
             // names, not operator qualifiers.
             Some((scope, action)) if !scope.is_empty() && !name.starts_with("__hypen_") => {
-                ActionTarget::Scoped { scope: scope.to_lowercase(), action: action.to_string() }
+                ActionTarget::Scoped {
+                    scope: scope.to_lowercase(),
+                    action: action.to_string(),
+                }
             }
             _ => ActionTarget::Named,
         };
-        DispatchRequest { name: name.to_string(), target, payload, sender }
+        DispatchRequest {
+            name: name.to_string(),
+            target,
+            payload,
+            sender,
+        }
     }
 
     /// The scope the operator explicitly addressed, if any.
@@ -219,7 +227,9 @@ pub(crate) struct UiSources {
 
 impl UiSources {
     fn new(sources: HashMap<String, String>) -> Self {
-        UiSources { by_name: Mutex::new(sources) }
+        UiSources {
+            by_name: Mutex::new(sources),
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<String> {
@@ -305,7 +315,11 @@ impl Core {
     /// (Re-)register a module's component from `bytes` (the contents of its
     /// `.wasm`). Compilation happens here unless the host already holds the
     /// same bytes compiled (another scope of the same file, or a precompile).
-    pub fn register_bytes(&mut self, spec: &InstanceSpec, bytes: &[u8]) -> Result<(), RuntimeError> {
+    pub fn register_bytes(
+        &mut self,
+        spec: &InstanceSpec,
+        bytes: &[u8],
+    ) -> Result<(), RuntimeError> {
         let manifest = spec.manifest.clone();
         let started = Instant::now();
         let registered = self.host()?.register(&spec.scope, bytes, manifest);
@@ -328,8 +342,8 @@ impl Core {
 
     /// (Re-)register a module's component bytes from its `.wasm` file.
     pub fn register_component(&mut self, spec: &InstanceSpec) -> Result<(), RuntimeError> {
-        let bytes = std::fs::read(&spec.wasm)
-            .map_err(|e| RuntimeError::io("read", &spec.wasm, e))?;
+        let bytes =
+            std::fs::read(&spec.wasm).map_err(|e| RuntimeError::io("read", &spec.wasm, e))?;
         self.register_bytes(spec, &bytes)
     }
 
@@ -360,14 +374,20 @@ impl Core {
         id: ModuleInstanceId,
     ) -> Result<Started, RuntimeError> {
         let scope = spec.scope.as_str();
-        let config = serde_json::to_vec(&spec.config)
-            .map_err(|source| RuntimeError::InitState { scope: scope.to_string(), source })?;
+        let config =
+            serde_json::to_vec(&spec.config).map_err(|source| RuntimeError::InitState {
+                scope: scope.to_string(),
+                source,
+            })?;
         let state_bytes = match self.host()?.init(id, &config) {
             Ok(bytes) => bytes,
             Err(e) => return Err(self.module_error(spec, ModuleStage::Init, e)),
         };
-        let state: Value = serde_json::from_slice(&state_bytes)
-            .map_err(|source| RuntimeError::InitState { scope: scope.to_string(), source })?;
+        let state: Value =
+            serde_json::from_slice(&state_bytes).map_err(|source| RuntimeError::InitState {
+                scope: scope.to_string(),
+                source,
+            })?;
         let actions = match &spec.actions {
             ActionSource::Override(list) => list.clone(),
             ActionSource::Discover => match self.host()?.actions(id) {
@@ -443,10 +463,9 @@ impl Core {
         let Some(ui) = &self.ui else {
             return Ok(());
         };
-        let source = ui
-            .sources
-            .get(&ui.entry)
-            .ok_or(RuntimeError::Internal("entry template missing from ui sources"))?;
+        let source = ui.sources.get(&ui.entry).ok_or(RuntimeError::Internal(
+            "entry template missing from ui sources",
+        ))?;
         let ir = template::entry_ir(&source, &ui.entry)?;
         // Drop cached component expansions so referenced modules pick up
         // their current source.
@@ -605,7 +624,8 @@ impl Core {
         if let ActionTarget::Scoped { scope, action } = &request.target {
             if self.engine.module_instance_id(scope).is_some() {
                 let result =
-                    self.engine.dispatch_module_action(scope, action, request.payload.clone());
+                    self.engine
+                        .dispatch_module_action(scope, action, request.payload.clone());
                 return (RoutedBy::Scope, result);
             }
         }
@@ -632,14 +652,18 @@ impl Core {
         };
         let mut candidates = self.handlers_of(action);
         // Never suggest the very form that just failed.
-        candidates.retain(|c| Some(c.as_str()) != scope.map(|s| format!("{s}:{action}")).as_deref());
+        candidates
+            .retain(|c| Some(c.as_str()) != scope.map(|s| format!("{s}:{action}")).as_deref());
         if candidates.is_empty() {
             candidates = self
                 .modules
                 .iter()
                 .filter(|m| scope.is_none_or(|s| m.spec.scope == s))
                 .flat_map(|m| {
-                    m.actions.iter().filter(|a| *a != "*").map(|a| format!("{}:{a}", m.spec.scope))
+                    m.actions
+                        .iter()
+                        .filter(|a| *a != "*")
+                        .map(|a| format!("{}:{a}", m.spec.scope))
                 })
                 .collect();
         }
@@ -677,7 +701,10 @@ impl Core {
         if let Some(request) = bare {
             let candidates = self.handlers_of(&request.name);
             if candidates.len() > 1
-                && matches!(source, EngineError::ModuleError(_) | EngineError::ActionNotFound(_))
+                && matches!(
+                    source,
+                    EngineError::ModuleError(_) | EngineError::ActionNotFound(_)
+                )
             {
                 return Err(RuntimeError::AmbiguousAction {
                     action: request.name.clone(),
@@ -703,7 +730,11 @@ impl Core {
                 }
                 let reasons = still_crashed
                     .iter()
-                    .filter_map(|c| c.reason.as_ref().map(|r| (still_crashed.len(), &c.scope, r)))
+                    .filter_map(|c| {
+                        c.reason
+                            .as_ref()
+                            .map(|r| (still_crashed.len(), &c.scope, r))
+                    })
                     .map(|(n, scope, reason)| {
                         // The host's reason already names the module; add the
                         // scope only when several are listed.
@@ -715,7 +746,11 @@ impl Core {
                     })
                     .collect();
                 let scopes = still_crashed.into_iter().map(|c| c.scope).collect();
-                Err(RuntimeError::ModuleCrashed { scopes, reasons, source })
+                Err(RuntimeError::ModuleCrashed {
+                    scopes,
+                    reasons,
+                    source,
+                })
             }
             source @ EngineError::ActionNotFound(_) => match request {
                 Some(request) if !request.name.starts_with("__hypen_") => {
@@ -733,7 +768,11 @@ impl Core {
 
     fn state_view(&self, entry_scope: &str) -> StateView {
         StateView {
-            entry: self.engine.get_module_state(entry_scope).cloned().unwrap_or(Value::Null),
+            entry: self
+                .engine
+                .get_module_state(entry_scope)
+                .cloned()
+                .unwrap_or(Value::Null),
             scopes: self
                 .engine
                 .modules()
@@ -749,8 +788,10 @@ impl Core {
         match self.modules.as_slice() {
             [only] => only.actions.clone(),
             modules => {
-                let mut all: Vec<String> =
-                    modules.iter().flat_map(|m| m.actions.iter().cloned()).collect();
+                let mut all: Vec<String> = modules
+                    .iter()
+                    .flat_map(|m| m.actions.iter().cloned())
+                    .collect();
                 all.sort();
                 all.dedup();
                 all
@@ -791,10 +832,15 @@ impl Runtime {
         config.cache_dir = options.cache_dir.clone();
         // Dual-ABI host: v0.1 sync and v0.2 CM-async components both boot
         // here; `register` sniffs which world the bytes target.
-        let host = DualHost::with_config(&config)
-            .map_err(|source| RuntimeError::HostStart { source })?;
+        let host =
+            DualHost::with_config(&config).map_err(|source| RuntimeError::HostStart { source })?;
         let compiler = host.compiler();
-        Self::boot_on(&options.source, Box::new(host), Some(compiler), options.cache_dir.is_some())
+        Self::boot_on(
+            &options.source,
+            Box::new(host),
+            Some(compiler),
+            options.cache_dir.is_some(),
+        )
     }
 
     /// Boot on any [`ModuleHost`] (tests use a fake one).
@@ -828,7 +874,13 @@ impl Runtime {
             Source::Module(_) => GrantSurface::CommandLine,
             Source::App { .. } => GrantSurface::AppManifest,
         };
-        let mut core = Core { engine, modules: Vec::new(), ui: None, surface, disk_cache };
+        let mut core = Core {
+            engine,
+            modules: Vec::new(),
+            ui: None,
+            surface,
+            disk_cache,
+        };
         let entry_scope = match source {
             Source::Module(module) => boot_module(&mut core, module)?,
             Source::App { manifest } => boot_app(&mut core, manifest)?,
@@ -847,8 +899,17 @@ impl Runtime {
         let initial = capture.finish();
         let initial_patches = core.ui.is_some().then_some(initial);
 
-        let runtime = Runtime { compiler, core: Mutex::new(core), hub, outbox, entry_scope };
-        Ok(Booted { runtime, initial_patches })
+        let runtime = Runtime {
+            compiler,
+            core: Mutex::new(core),
+            hub,
+            outbox,
+            entry_scope,
+        };
+        Ok(Booted {
+            runtime,
+            initial_patches,
+        })
     }
 
     /// The handle hot reload compiles with, outside the engine lock.
@@ -877,7 +938,12 @@ impl Runtime {
         let patches = capture.finish();
         let effects = self.outbox.drain();
         let state = core.state_view(&self.entry_scope);
-        DispatchOutcome { result, patches, effects, state }
+        DispatchOutcome {
+            result,
+            patches,
+            effects,
+            state,
+        }
     }
 
     /// Fire a due timer: dispatch `action` to `scope` through the trusted
@@ -891,9 +957,14 @@ impl Runtime {
             return self.outbox.drain();
         }
         let still_crashed = core.revive_crashed();
-        let fired = core.engine.dispatch_module_action(scope, action, Value::Null);
+        let fired = core
+            .engine
+            .dispatch_module_action(scope, action, Value::Null);
         if let Err(e) = core.classify(None, (RoutedBy::Scope, fired), still_crashed) {
-            eprintln!("[timers] {scope}:{action} failed: {}", crate::error::one_line(&e));
+            eprintln!(
+                "[timers] {scope}:{action} failed: {}",
+                crate::error::one_line(&e)
+            );
         }
         self.outbox.drain()
     }
@@ -902,7 +973,12 @@ impl Runtime {
     /// action with `outcome` through the engine. Like a fired timer, its
     /// render is out-of-band (broadcast to SSE subscribers) and the effects
     /// it emitted in turn are returned.
-    pub fn complete_http(&self, scope: &str, id: HttpRequestId, outcome: HttpOutcome) -> HostEffects {
+    pub fn complete_http(
+        &self,
+        scope: &str,
+        id: HttpRequestId,
+        outcome: HttpOutcome,
+    ) -> HostEffects {
         let mut core = self.core();
         // A module that crashed is re-instantiated first, as for any other
         // dispatch; its old instance's requests then complete into nothing.
@@ -915,7 +991,10 @@ impl Runtime {
             ),
             Err(HttpCompletionError::Cascade(e)) => {
                 if let Err(e) = core.classify(None, (RoutedBy::Scope, Err(e)), still_crashed) {
-                    eprintln!("[http] {scope}: completion of request {id} failed: {}", crate::error::one_line(&e));
+                    eprintln!(
+                        "[http] {scope}: completion of request {id} failed: {}",
+                        crate::error::one_line(&e)
+                    );
                 }
             }
             // A pool bug, not a module's: each job is reported exactly once.
@@ -933,7 +1012,11 @@ impl Runtime {
     }
 
     pub fn module_state(&self, scope: &str) -> Value {
-        self.core().engine.get_module_state(scope).cloned().unwrap_or(Value::Null)
+        self.core()
+            .engine
+            .get_module_state(scope)
+            .cloned()
+            .unwrap_or(Value::Null)
     }
 
     /// The `GET /state` body: `{ scope, actions, state, states }`.
@@ -977,7 +1060,10 @@ fn boot_module(core: &mut Core, module: &ModuleSource) -> Result<String, Runtime
         config = template::declaration_config(&root);
         ui = Some(Ui {
             entry: scope.clone(),
-            files: vec![UiFile { name: scope.clone(), path: canonical(path) }],
+            files: vec![UiFile {
+                name: scope.clone(),
+                path: canonical(path),
+            }],
             sources: Arc::new(UiSources::new(HashMap::from([(scope.clone(), source)]))),
             app: None,
         });
@@ -1012,7 +1098,10 @@ fn boot_app(core: &mut Core, manifest_path: &Path) -> Result<String, RuntimeErro
         let source = std::fs::read_to_string(&module.ui)
             .map_err(|e| RuntimeError::io("read", &module.ui, e))?;
         raw.insert(module.name.as_str().to_string(), source);
-        files.push(UiFile { name: module.name.as_str().to_string(), path: module.ui.clone() });
+        files.push(UiFile {
+            name: module.name.as_str().to_string(),
+            path: module.ui.clone(),
+        });
     }
 
     let plan = plan_usages(&manifest, &raw);
@@ -1022,17 +1111,22 @@ fn boot_app(core: &mut Core, manifest_path: &Path) -> Result<String, RuntimeErro
 
     let sources = Arc::new(UiSources::new(plan.sources));
     let resolver_sources = Arc::clone(&sources);
-    core.engine.set_component_resolver(move |name, _referenced_from| {
-        resolver_sources.get(name).map(|source| ResolvedComponent {
-            source,
-            path: name.to_string(),
-            passthrough: false,
-            lazy: false,
-        })
-    });
+    core.engine
+        .set_component_resolver(move |name, _referenced_from| {
+            resolver_sources.get(name).map(|source| ResolvedComponent {
+                source,
+                path: name.to_string(),
+                passthrough: false,
+                lazy: false,
+            })
+        });
 
     let entry = manifest.entry().name.clone();
-    let stateless = manifest.modules().iter().filter(|m| !m.is_stateful()).count();
+    let stateless = manifest
+        .modules()
+        .iter()
+        .filter(|m| !m.is_stateful())
+        .count();
     eprintln!(
         "[app] loaded {} instance(s){}; entry `{entry}`",
         core.modules.len(),
@@ -1060,7 +1154,10 @@ pub(crate) fn plan_usages(
     let modules: Vec<PlanModule<'_>> = manifest
         .modules()
         .iter()
-        .map(|m| PlanModule { name: m.name.as_str(), stateful: m.is_stateful() })
+        .map(|m| PlanModule {
+            name: m.name.as_str(),
+            stateful: m.is_stateful(),
+        })
         .collect();
     usage_plan::plan(&modules, manifest.entry().name.as_str(), raw)
 }
@@ -1074,7 +1171,9 @@ pub(crate) fn instance_spec(
     let backing = manifest.module(&instance.backing);
     let Some(ModuleKind::Stateful { wasm, capabilities }) = backing.map(|m| &m.kind) else {
         // The planner only plans instances for stateful manifest modules.
-        return Err(RuntimeError::Internal("planned instance has no stateful backing module"));
+        return Err(RuntimeError::Internal(
+            "planned instance has no stateful backing module",
+        ));
     };
     Ok(InstanceSpec {
         scope: instance.scope.clone(),

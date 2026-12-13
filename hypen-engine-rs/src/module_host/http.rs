@@ -133,10 +133,9 @@ impl QueuedHttpRequest {
                 request.headers.len()
             )));
         }
-        let header_bytes = request
-            .headers
-            .iter()
-            .fold(0usize, |sum, (n, v)| sum.saturating_add(n.len()).saturating_add(v.len()));
+        let header_bytes = request.headers.iter().fold(0usize, |sum, (n, v)| {
+            sum.saturating_add(n.len()).saturating_add(v.len())
+        });
         if header_bytes > MAX_HTTP_HEADER_BYTES {
             return Err(Limit(format!(
                 "headers of {header_bytes} bytes exceed the {MAX_HTTP_HEADER_BYTES}-byte limit"
@@ -482,7 +481,10 @@ fn split_host_port(authority: &str) -> Result<(&str, Option<&str>), String> {
         return match rest.strip_prefix(':') {
             Some(port) => Ok((host, Some(port))),
             None if rest.is_empty() => Ok((host, None)),
-            None => Err(format!("unexpected '{}' after the IPv6 address", shown(rest))),
+            None => Err(format!(
+                "unexpected '{}' after the IPv6 address",
+                shown(rest)
+            )),
         };
     }
     match authority.split_once(':') {
@@ -985,8 +987,7 @@ impl HttpOutcome {
 /// Standard base64 (RFC 4648 §4, padded). Local so the always-compiled part
 /// of the crate needs no dependency for it.
 pub fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b = [
@@ -1038,10 +1039,16 @@ mod tests {
         assert_eq!((u.host(), u.port()), ("api.example.com", 443));
         assert_eq!(u.path_and_query(), "/v1/items?q=a%20b&x[]=1");
         assert_eq!(u.authority(), "api.example.com");
-        assert_eq!(u.to_string(), "https://api.example.com/v1/items?q=a%20b&x[]=1");
+        assert_eq!(
+            u.to_string(),
+            "https://api.example.com/v1/items?q=a%20b&x[]=1"
+        );
 
         let u = url("http://localhost:8080");
-        assert_eq!((u.host(), u.port(), u.path_and_query()), ("localhost", 8080, "/"));
+        assert_eq!(
+            (u.host(), u.port(), u.path_and_query()),
+            ("localhost", 8080, "/")
+        );
         assert_eq!(u.authority(), "localhost:8080");
         assert_eq!(url("http://h?x=1").path_and_query(), "/?x=1");
         assert_eq!(url("http://h:80/").authority(), "h");
@@ -1115,8 +1122,14 @@ mod tests {
 
         let wild = pattern("*.example.com");
         assert!(wild.matches("a.example.com", 80) && wild.matches("a.b.example.com", 80));
-        assert!(!wild.matches("example.com", 80), "the apex is not a subdomain");
-        assert!(!wild.matches("badexample.com", 80), "matches whole labels only");
+        assert!(
+            !wild.matches("example.com", 80),
+            "the apex is not a subdomain"
+        );
+        assert!(
+            !wild.matches("badexample.com", 80),
+            "matches whole labels only"
+        );
         assert!(!wild.matches("example.com.evil.net", 80));
 
         let ported = pattern("*.example.com:8443");
@@ -1126,7 +1139,12 @@ mod tests {
         assert!(pattern("[0:0:0:0:0:0:0:1]:9").matches("[::1]", 9));
         assert!(pattern("[::1]").matches("[::1]", 1234));
 
-        for round_trip in ["api.example.com", "*.example.com:8443", "[::1]:9", "10.0.0.1"] {
+        for round_trip in [
+            "api.example.com",
+            "*.example.com:8443",
+            "[::1]:9",
+            "10.0.0.1",
+        ] {
             assert_eq!(pattern(round_trip).to_string(), round_trip);
         }
     }
@@ -1163,7 +1181,10 @@ mod tests {
     #[test]
     fn grants_check_the_parsed_url() {
         let target = url("https://api.example.com/x");
-        assert_eq!(HttpGrant::Denied.check(&target), Err(HttpDenial::NotGranted));
+        assert_eq!(
+            HttpGrant::Denied.check(&target),
+            Err(HttpDenial::NotGranted)
+        );
         assert_eq!(HttpGrant::AnyHost.check(&target), Ok(()));
 
         let hosts = HttpGrant::Hosts(vec![pattern("*.example.com"), pattern("localhost:3000")]);
@@ -1183,7 +1204,10 @@ mod tests {
         assert_eq!(hosts.check_authority("API.Example.com", 443), Ok(()));
         assert!(hosts.check_authority("not a host", 443).is_err());
         assert!(hosts.check_authority("", 443).is_err());
-        assert_eq!(HttpGrant::AnyHost.check_authority("example.com.", 80), Ok(()));
+        assert_eq!(
+            HttpGrant::AnyHost.check_authority("example.com.", 80),
+            Ok(())
+        );
         assert_eq!(HttpGrant::AnyHost.check_authority("", 80), Ok(()));
         assert_eq!(
             HttpGrant::Denied.check_authority("x", 1),
@@ -1216,8 +1240,17 @@ mod tests {
             q.request.headers.push((name.into(), value.into()));
             q
         };
-        assert!(with_header("Accept", "text/plain; q=0.5").validate().is_ok());
-        for owned in ["Host", "content-length", "Connection", "Transfer-Encoding", "Proxy-Authorization", "te"] {
+        assert!(with_header("Accept", "text/plain; q=0.5")
+            .validate()
+            .is_ok());
+        for owned in [
+            "Host",
+            "content-length",
+            "Connection",
+            "Transfer-Encoding",
+            "Proxy-Authorization",
+            "te",
+        ] {
             invalid(with_header(owned, "x"), "set by the host");
         }
         invalid(with_header("bad name", "x"), "not an HTTP token");
@@ -1233,7 +1266,10 @@ mod tests {
         invalid(q, "`then`");
 
         limit(
-            queued("GET", &format!("http://h/{}", "a".repeat(MAX_HTTP_URL_BYTES))),
+            queued(
+                "GET",
+                &format!("http://h/{}", "a".repeat(MAX_HTTP_URL_BYTES)),
+            ),
             "url",
         );
         let mut q = queued("GET", "http://h/");
@@ -1325,7 +1361,10 @@ mod tests {
         ] {
             assert_eq!(HttpFailureKind::from_wire(kind.as_str()), Some(kind));
             assert_eq!(
-                payload(HttpOutcome::Failure(HttpFailure::new(kind, "why")), Some("t")),
+                payload(
+                    HttpOutcome::Failure(HttpFailure::new(kind, "why")),
+                    Some("t")
+                ),
                 json!({
                     "ok": false,
                     "error": { "kind": kind.as_str(), "message": "why" },

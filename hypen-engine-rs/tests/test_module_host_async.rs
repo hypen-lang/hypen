@@ -19,8 +19,8 @@
 use std::time::{Duration, Instant};
 
 use hypen_engine::module_host::{
-    HostAction, HostError, ModuleHost, ModuleLimits, ModuleManifest, ReducerOutput,
-    StorageScope, WasmtimeHostAsync,
+    HostAction, HostError, ModuleHost, ModuleLimits, ModuleManifest, ReducerOutput, StorageScope,
+    WasmtimeHostAsync,
 };
 
 const ASYNC_COUNTER: &[u8] = include_bytes!("fixtures/async_counter_module.wasm");
@@ -40,7 +40,10 @@ fn async_reducer_loop_runs_end_to_end() {
 
     // The sync `actions` export works through the concurrent call path.
     let actions = host.actions(id).unwrap();
-    assert!(actions.contains(&"increment".to_string()), "actions: {actions:?}");
+    assert!(
+        actions.contains(&"increment".to_string()),
+        "actions: {actions:?}"
+    );
 
     // `init` awaits a storage read before returning the snapshot.
     let mut state = host.init(id, b"{}").unwrap();
@@ -50,7 +53,12 @@ fn async_reducer_loop_runs_end_to_end() {
     // and still returns the delta + one Log effect.
     for expected in 1..=3 {
         let out: ReducerOutput = host
-            .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+            .dispatch(
+                id,
+                &state,
+                HostAction::new("increment", b"{}".to_vec()),
+                &[],
+            )
             .unwrap();
         state = out.state.expect("increment returns new state");
         assert_eq!(count(&state), expected);
@@ -78,7 +86,12 @@ fn async_storage_persists_across_instances() {
     let mut state = host.init(id1, b"{}").unwrap();
     for _ in 0..2 {
         state = host
-            .dispatch(id1, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+            .dispatch(
+                id1,
+                &state,
+                HostAction::new("increment", b"{}".to_vec()),
+                &[],
+            )
             .unwrap()
             .state
             .unwrap();
@@ -124,7 +137,10 @@ fn async_cloud_scope_denied_when_not_granted() {
     // which the linker doesn't provide without the grant.
     let err = host.instantiate("counter").unwrap_err();
     let msg = format!("{err}");
-    assert!(msg.contains("cloud"), "denial names the missing scope: {msg}");
+    assert!(
+        msg.contains("cloud"),
+        "denial names the missing scope: {msg}"
+    );
 }
 
 #[test]
@@ -142,7 +158,12 @@ fn async_cross_module_read_is_awaited_and_acl_gated() {
     // Awaited cross-module READ with the sibling snapshot installed.
     let siblings = vec![("counter".to_string(), br#"{"count":42}"#.to_vec())];
     let out = host
-        .dispatch(id, &state, HostAction::new("pull", b"{}".to_vec()), &siblings)
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("pull", b"{}".to_vec()),
+            &siblings,
+        )
         .unwrap();
     let mirrored = out.state.expect("pull mirrors the sibling's count");
     let v: serde_json::Value = serde_json::from_slice(&mirrored).unwrap();
@@ -155,7 +176,12 @@ fn async_cross_module_read_is_awaited_and_acl_gated() {
     let blind = host.instantiate("blind").unwrap();
     let blind_state = host.init(blind, b"{}").unwrap();
     let err = host
-        .dispatch(blind, &blind_state, HostAction::new("pull", b"{}".to_vec()), &siblings)
+        .dispatch(
+            blind,
+            &blind_state,
+            HostAction::new("pull", b"{}".to_vec()),
+            &siblings,
+        )
         .unwrap_err();
     assert!(format!("{err}").contains("PermissionDenied"), "{err}");
 }
@@ -235,7 +261,11 @@ fn ui_action_drives_async_wasm_module_and_rerenders() {
         .unwrap()
         .register("counter", ASYNC_COUNTER, ModuleManifest::all("counter"))
         .unwrap();
-    let id = engine.module_host_mut().unwrap().instantiate("counter").unwrap();
+    let id = engine
+        .module_host_mut()
+        .unwrap()
+        .instantiate("counter")
+        .unwrap();
     let init_bytes = engine.module_host_mut().unwrap().init(id, b"{}").unwrap();
     let init_state: serde_json::Value = serde_json::from_slice(&init_bytes).unwrap();
 
@@ -281,11 +311,13 @@ fn ui_action_drives_async_wasm_module_and_rerenders() {
     engine.render(&root);
     {
         let captured = patches.lock().unwrap();
-        let initial = captured.iter().any(|p| matches!(
-            p,
-            Patch::Create { props, .. }
-                if props.get("text").map(|v| v == &serde_json::json!(0)).unwrap_or(false)
-        ));
+        let initial = captured.iter().any(|p| {
+            matches!(
+                p,
+                Patch::Create { props, .. }
+                    if props.get("text").map(|v| v == &serde_json::json!(0)).unwrap_or(false)
+            )
+        });
         assert!(initial, "initial render should show count 0: {captured:?}");
     }
     patches.lock().unwrap().clear();
@@ -295,12 +327,17 @@ fn ui_action_drives_async_wasm_module_and_rerenders() {
     engine.dispatch_action(Action::new("increment")).unwrap();
     {
         let captured = patches.lock().unwrap();
-        let rerendered = captured.iter().any(|p| matches!(
-            p,
-            Patch::SetProp { name, value, .. }
-                if name == "text" && value == &serde_json::json!(1)
-        ));
-        assert!(rerendered, "increment should re-render count to 1: {captured:?}");
+        let rerendered = captured.iter().any(|p| {
+            matches!(
+                p,
+                Patch::SetProp { name, value, .. }
+                    if name == "text" && value == &serde_json::json!(1)
+            )
+        });
+        assert!(
+            rerendered,
+            "increment should re-render count to 1: {captured:?}"
+        );
     }
 
     let state = engine.get_module_state("counter").unwrap();
@@ -351,7 +388,12 @@ fn async_reducer_fetches_over_wasi_http() {
 
     let payload = format!("{{\"url\":\"http://127.0.0.1:{port}/data\"}}");
     let out = host
-        .dispatch(id, &state, HostAction::new("fetch", payload.into_bytes()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("fetch", payload.into_bytes()),
+            &[],
+        )
         .unwrap();
     let new_state = out.state.expect("fetch returns a delta");
     let v: serde_json::Value = serde_json::from_slice(&new_state).unwrap();
@@ -371,7 +413,10 @@ fn async_http_denied_module_fails_to_instantiate() {
     };
     host.register("counter", ASYNC_COUNTER, manifest).unwrap();
     let err = host.instantiate("counter").unwrap_err();
-    assert!(format!("{err}").contains("http"), "denial names the import: {err}");
+    assert!(
+        format!("{err}").contains("http"),
+        "denial names the import: {err}"
+    );
 }
 
 // ── hypen:time — the first post-pioneer stdlib capability ───────────────────
@@ -389,15 +434,26 @@ fn async_reducer_sleeps_on_real_clock() {
 
     let started = Instant::now();
     let out = host
-        .dispatch(id, &state, HostAction::new("tick", br#"{"ms":80}"#.to_vec()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("tick", br#"{"ms":80}"#.to_vec()),
+            &[],
+        )
         .unwrap();
     let elapsed = started.elapsed();
-    assert!(elapsed >= Duration::from_millis(80), "really slept: {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_millis(80),
+        "really slept: {elapsed:?}"
+    );
 
     let v: serde_json::Value = serde_json::from_slice(&out.state.unwrap()).unwrap();
     assert!(v["slept_ms"].as_u64().unwrap() >= 80, "state: {v}");
     // woke_at is wall-clock epoch ms — sanity: after 2020-01-01.
-    assert!(v["woke_at"].as_u64().unwrap() > 1_577_836_800_000, "state: {v}");
+    assert!(
+        v["woke_at"].as_u64().unwrap() > 1_577_836_800_000,
+        "state: {v}"
+    );
 }
 
 /// Virtual clock: the same guest code becomes deterministic. `sleep-ms`
@@ -414,7 +470,12 @@ fn virtual_clock_makes_time_deterministic() {
 
     let started = Instant::now();
     let out = host
-        .dispatch(id, &state, HostAction::new("tick", br#"{"ms":250}"#.to_vec()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("tick", br#"{"ms":250}"#.to_vec()),
+            &[],
+        )
         .unwrap();
     assert!(
         started.elapsed() < Duration::from_millis(200),
@@ -422,7 +483,11 @@ fn virtual_clock_makes_time_deterministic() {
     );
 
     let v: serde_json::Value = serde_json::from_slice(&out.state.unwrap()).unwrap();
-    assert_eq!(v["woke_at"].as_u64(), Some(1_000_250), "exact, replayable: {v}");
+    assert_eq!(
+        v["woke_at"].as_u64(),
+        Some(1_000_250),
+        "exact, replayable: {v}"
+    );
     assert_eq!(v["slept_ms"].as_u64(), Some(250), "state: {v}");
 }
 
@@ -445,7 +510,12 @@ fn async_storage_survives_host_via_file() {
         let mut state = host.init(id, b"{}").unwrap();
         for _ in 0..3 {
             state = host
-                .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+                .dispatch(
+                    id,
+                    &state,
+                    HostAction::new("increment", b"{}".to_vec()),
+                    &[],
+                )
                 .unwrap()
                 .state
                 .unwrap();
@@ -485,15 +555,31 @@ fn async_sleep_past_the_deadline_is_cancelled() {
 
     let started = Instant::now();
     let err = host
-        .dispatch(id, &state, HostAction::new("tick", br#"{"ms":3600000}"#.to_vec()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("tick", br#"{"ms":3600000}"#.to_vec()),
+            &[],
+        )
         .unwrap_err();
     let elapsed = started.elapsed();
-    assert!(elapsed >= Duration::from_millis(300), "ran its budget: {elapsed:?}");
-    assert!(elapsed < DEADLINE_SLACK, "cancelled at the deadline, took {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_millis(300),
+        "ran its budget: {elapsed:?}"
+    );
+    assert!(
+        elapsed < DEADLINE_SLACK,
+        "cancelled at the deadline, took {elapsed:?}"
+    );
     assert!(matches!(err, HostError::Trap(_)), "{err}");
     assert!(format!("{err}").contains("wall-clock budget"), "{err}");
 
-    let again = host.dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[]);
+    let again = host.dispatch(
+        id,
+        &state,
+        HostAction::new("increment", b"{}".to_vec()),
+        &[],
+    );
     assert!(matches!(again, Err(HostError::DeadInstance)), "{again:?}");
     assert!(matches!(host.actions(id), Err(HostError::DeadInstance)));
     host.destroy(id).unwrap();
@@ -501,8 +587,13 @@ fn async_sleep_past_the_deadline_is_cancelled() {
     // A fresh instance of the same module works.
     let id2 = host.instantiate("counter").unwrap();
     let state = host.init(id2, b"{}").unwrap();
-    host.dispatch(id2, &state, HostAction::new("increment", b"{}".to_vec()), &[])
-        .unwrap();
+    host.dispatch(
+        id2,
+        &state,
+        HostAction::new("increment", b"{}".to_vec()),
+        &[],
+    )
+    .unwrap();
 }
 
 /// The virtual clock still resumes instantly, however long the sleep.
@@ -521,7 +612,12 @@ fn async_virtual_clock_sleep_does_not_wait() {
 
     let started = Instant::now();
     let out = host
-        .dispatch(id, &state, HostAction::new("tick", br#"{"ms":3600000}"#.to_vec()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("tick", br#"{"ms":3600000}"#.to_vec()),
+            &[],
+        )
         .unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
     let v: serde_json::Value = serde_json::from_slice(&out.state.unwrap()).unwrap();
@@ -554,11 +650,22 @@ fn async_http_request_to_a_silent_server_is_cancelled_at_the_deadline() {
 
     let payload = format!("{{\"url\":\"http://127.0.0.1:{port}/data\"}}");
     let started = Instant::now();
-    let res = host.dispatch(id, &state, HostAction::new("fetch", payload.into_bytes()), &[]);
+    let res = host.dispatch(
+        id,
+        &state,
+        HostAction::new("fetch", payload.into_bytes()),
+        &[],
+    );
     let elapsed = started.elapsed();
     assert!(matches!(res, Err(HostError::Trap(_))), "{res:?}");
-    assert!(elapsed >= Duration::from_millis(500), "ran its budget: {elapsed:?}");
-    assert!(elapsed < DEADLINE_SLACK, "cancelled at the deadline, took {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_millis(500),
+        "ran its budget: {elapsed:?}"
+    );
+    assert!(
+        elapsed < DEADLINE_SLACK,
+        "cancelled at the deadline, took {elapsed:?}"
+    );
     assert!(matches!(host.actions(id), Err(HostError::DeadInstance)));
 }
 
@@ -568,8 +675,10 @@ fn async_http_request_to_a_silent_server_is_cancelled_at_the_deadline() {
 #[test]
 fn async_local_storage_is_private_to_each_module() {
     let mut host = WasmtimeHostAsync::new().unwrap();
-    host.register("a", ASYNC_COUNTER, ModuleManifest::all("a")).unwrap();
-    host.register("b", ASYNC_COUNTER, ModuleManifest::all("b")).unwrap();
+    host.register("a", ASYNC_COUNTER, ModuleManifest::all("a"))
+        .unwrap();
+    host.register("b", ASYNC_COUNTER, ModuleManifest::all("b"))
+        .unwrap();
 
     let a = host.instantiate("a").unwrap();
     let mut state = host.init(a, b"{}").unwrap();
@@ -584,7 +693,11 @@ fn async_local_storage_is_private_to_each_module() {
 
     // Module B warm-starts from *its own* (empty) local storage.
     let b = host.instantiate("b").unwrap();
-    assert_eq!(count(&host.init(b, b"{}").unwrap()), 0, "b must not see a's count");
+    assert_eq!(
+        count(&host.init(b, b"{}").unwrap()),
+        0,
+        "b must not see a's count"
+    );
     // ...while another instance of A sees A's persisted count.
     let a2 = host.instantiate("a").unwrap();
     assert_eq!(count(&host.init(a2, b"{}").unwrap()), 3);
@@ -605,7 +718,12 @@ fn async_storage_writes_are_bounded_by_quota() {
     let id = host.instantiate("counter").unwrap();
     let state = host.init(id, b"{}").unwrap();
     let err = host
-        .dispatch(id, &state, HostAction::new("increment", b"{}".to_vec()), &[])
+        .dispatch(
+            id,
+            &state,
+            HostAction::new("increment", b"{}".to_vec()),
+            &[],
+        )
         .unwrap_err();
     assert!(matches!(err, HostError::ModuleError(_)), "{err}");
     assert!(format!("{err}").contains("QuotaExceeded"), "{err}");
@@ -811,7 +929,11 @@ fn async_info_reports_modified_ms_from_the_virtual_clock() {
     // Sleep 250 virtual ms, write again: stamped exactly 250 ms later.
     let state = run(&state, "tick", br#"{"ms":250}"#);
     let state = run(&state, "modified", b"{}");
-    assert_eq!(modified(&state), 1_000_000, "a sleep and reads do not restamp");
+    assert_eq!(
+        modified(&state),
+        1_000_000,
+        "a sleep and reads do not restamp"
+    );
     let state = run(&state, "increment", b"{}");
     let state = run(&state, "modified", b"{}");
     assert_eq!(modified(&state), 1_000_250);

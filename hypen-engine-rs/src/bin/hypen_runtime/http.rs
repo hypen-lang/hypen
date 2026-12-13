@@ -44,11 +44,11 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
-use hyper::header::{HeaderName, HeaderValue};
 use hypen_engine::module_host::{
-    HttpEffect, HttpFailure, HttpFailureKind, HttpOutcome, HttpRequestId, HttpResponse,
-    HttpScheme, HttpUrl, MAX_HTTP_REDIRECTS, MAX_HTTP_RESPONSE_BODY_BYTES,
+    HttpEffect, HttpFailure, HttpFailureKind, HttpOutcome, HttpRequestId, HttpResponse, HttpScheme,
+    HttpUrl, MAX_HTTP_REDIRECTS, MAX_HTTP_RESPONSE_BODY_BYTES,
 };
+use hyper::header::{HeaderName, HeaderValue};
 use tokio::net::TcpStream;
 use wasmtime_wasi_http::io::TokioIo;
 
@@ -99,7 +99,12 @@ pub async fn perform(effect: HttpEffect, roots: &TlsRoots) -> HttpOutcome {
 }
 
 async fn exchange(effect: HttpEffect, roots: &TlsRoots) -> Result<HttpResponse, Failed> {
-    let HttpEffect { request, url, grant, .. } = effect;
+    let HttpEffect {
+        request,
+        url,
+        grant,
+        ..
+    } = effect;
     let mut url = url;
     let mut method = request.method;
     let mut headers = request.headers;
@@ -131,9 +136,8 @@ async fn exchange(effect: HttpEffect, roots: &TlsRoots) -> Result<HttpResponse, 
             )
         })?;
 
-        let same_origin = next.scheme() == url.scheme()
-            && next.host() == url.host()
-            && next.port() == url.port();
+        let same_origin =
+            next.scheme() == url.scheme() && next.host() == url.host() && next.port() == url.port();
         if !same_origin {
             // Credentials meant for the first origin do not follow the
             // request to another one.
@@ -302,7 +306,11 @@ where
                 body.extend_from_slice(chunk);
             }
         }
-        Ok(HttpResponse { status, headers, body })
+        Ok(HttpResponse {
+            status,
+            headers,
+            body,
+        })
     }
     .await;
     driver.abort();
@@ -425,7 +433,12 @@ impl HttpPool {
         F: Fn(HttpDone, &HttpPoolHandle) + Send + Sync + 'static,
     {
         let shared = Arc::new(Shared {
-            queue: Mutex::new(Queue { jobs: VecDeque::new(), workers: 0, idle: 0, stop: false }),
+            queue: Mutex::new(Queue {
+                jobs: VecDeque::new(),
+                workers: 0,
+                idle: 0,
+                stop: false,
+            }),
             wake: Condvar::new(),
             on_done: Box::new(on_done),
             roots,
@@ -434,7 +447,9 @@ impl HttpPool {
     }
 
     pub fn handle(&self) -> HttpPoolHandle {
-        HttpPoolHandle { shared: Arc::clone(&self.shared) }
+        HttpPoolHandle {
+            shared: Arc::clone(&self.shared),
+        }
     }
 }
 
@@ -477,8 +492,11 @@ impl HttpPoolHandle {
             let mut queue = lock(&self.shared.queue, "http pool");
             queue.workers -= 1;
             // With no worker at all nothing would ever take the queue.
-            let stranded: Vec<HttpJob> =
-                if queue.workers == 0 { queue.jobs.drain(..).collect() } else { Vec::new() };
+            let stranded: Vec<HttpJob> = if queue.workers == 0 {
+                queue.jobs.drain(..).collect()
+            } else {
+                Vec::new()
+            };
             drop(queue);
             for job in stranded {
                 self.report_unrun(job, &format!("could not start an HTTP worker thread: {e}"));
@@ -488,7 +506,14 @@ impl HttpPoolHandle {
 
     fn report_unrun(&self, job: HttpJob, why: &str) {
         let outcome = HttpOutcome::Failure(failed(HttpFailureKind::Network, why));
-        (self.shared.on_done)(HttpDone { scope: job.scope, id: job.effect.id, outcome }, self);
+        (self.shared.on_done)(
+            HttpDone {
+                scope: job.scope,
+                id: job.effect.id,
+                outcome,
+            },
+            self,
+        );
     }
 }
 
@@ -543,7 +568,11 @@ pub fn perform_blocking(effect: HttpEffect) -> HttpOutcome {
 
 /// [`perform_blocking`], verifying an `https` server against `roots`.
 pub fn perform_blocking_with(effect: HttpEffect, roots: &TlsRoots) -> HttpOutcome {
-    match tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build() {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+    {
         Ok(runtime) => runtime.block_on(perform(effect, roots)),
         Err(e) => HttpOutcome::Failure(failed(
             HttpFailureKind::Network,
@@ -593,7 +622,11 @@ mod tests {
             if let Some(end) = text.find("\r\n\r\n") {
                 let length = text
                     .lines()
-                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                    })
                     .unwrap_or(0);
                 if bytes.len() >= end + 4 + length {
                     return text;
@@ -607,8 +640,11 @@ mod tests {
     }
 
     fn ok(body: &str) -> Vec<u8> {
-        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-A: 1\r\nx-a: 2\r\n\r\n{body}", body.len())
-            .into_bytes()
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-A: 1\r\nx-a: 2\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
     }
 
     fn redirect(status: u16, location: &str) -> Vec<u8> {
@@ -654,19 +690,34 @@ mod tests {
             seen_tx.send(head.to_string()).unwrap();
             Some(ok("hello"))
         });
-        let mut effect = effect("POST", &format!("http://127.0.0.1:{port}/items?x=1"), HttpGrant::AnyHost);
+        let mut effect = effect(
+            "POST",
+            &format!("http://127.0.0.1:{port}/items?x=1"),
+            HttpGrant::AnyHost,
+        );
         effect.request.headers = vec![("X-Token".into(), "abc".into())];
         effect.request.body = Some(b"payload".to_vec());
 
         let response = response(perform_blocking(effect));
-        assert_eq!((response.status, response.body.as_slice()), (200, b"hello".as_slice()));
+        assert_eq!(
+            (response.status, response.body.as_slice()),
+            (200, b"hello".as_slice())
+        );
         assert!(response.headers.contains(&("x-a".into(), "1".into())));
-        assert!(response.headers.contains(&("x-a".into(), "2".into())), "repeats are kept");
+        assert!(
+            response.headers.contains(&("x-a".into(), "2".into())),
+            "repeats are kept"
+        );
 
         let head = seen_rx.recv().unwrap().to_ascii_lowercase();
         assert!(head.starts_with("post /items?x=1 http/1.1\r\n"), "{head}");
-        assert!(head.contains(&format!("\r\nhost: 127.0.0.1:{port}\r\n")), "{head}");
-        assert!(head.contains("\r\nx-token: abc\r\n") && head.contains("\r\ncontent-length: 7\r\n"));
+        assert!(
+            head.contains(&format!("\r\nhost: 127.0.0.1:{port}\r\n")),
+            "{head}"
+        );
+        assert!(
+            head.contains("\r\nx-token: abc\r\n") && head.contains("\r\ncontent-length: 7\r\n")
+        );
         assert!(head.contains("\r\nuser-agent: hypen-runtime/"), "{head}");
         assert!(head.ends_with("\r\n\r\npayload"), "{head}");
     }
@@ -674,7 +725,12 @@ mod tests {
     #[test]
     fn every_url_the_engine_accepts_builds_a_request() {
         let url = HttpUrl::parse("http://h/a-._~!$&'()*+,;=:@/b%20c?q=[1]&r=?/").unwrap();
-        let request = build_request(&url, "QUERY", &[("Accept".into(), "a/b; q=1\t".into())], None);
+        let request = build_request(
+            &url,
+            "QUERY",
+            &[("Accept".into(), "a/b; q=1\t".into())],
+            None,
+        );
         assert_eq!(request.unwrap().uri().to_string(), url.path_and_query());
     }
 
@@ -697,7 +753,9 @@ mod tests {
         let refused = failure(perform_blocking(effect("GET", &start, only_first)));
         assert_eq!(refused.kind, HttpFailureKind::Denied);
         assert!(
-            refused.message.contains(&format!("'127.0.0.1:{final_port}'"))
+            refused
+                .message
+                .contains(&format!("'127.0.0.1:{final_port}'"))
                 && refused.message.contains("httpHosts"),
             "{}",
             refused.message
@@ -709,7 +767,11 @@ mod tests {
             HttpGrant::AnyHost,
         )));
         assert_eq!(looped.kind, HttpFailureKind::InvalidResponse);
-        assert!(looped.message.contains("more than 5 redirects"), "{}", looped.message);
+        assert!(
+            looped.message.contains("more than 5 redirects"),
+            "{}",
+            looped.message
+        );
     }
 
     #[test]
@@ -719,9 +781,17 @@ mod tests {
             seen_tx.send(head.to_string()).unwrap();
             Some(ok("ok"))
         });
-        let hop_port =
-            serve(move |_| Some(redirect(303, &format!("http://127.0.0.1:{final_port}/done"))));
-        let mut effect = effect("POST", &format!("http://127.0.0.1:{hop_port}/"), HttpGrant::AnyHost);
+        let hop_port = serve(move |_| {
+            Some(redirect(
+                303,
+                &format!("http://127.0.0.1:{final_port}/done"),
+            ))
+        });
+        let mut effect = effect(
+            "POST",
+            &format!("http://127.0.0.1:{hop_port}/"),
+            HttpGrant::AnyHost,
+        );
         effect.request.headers = vec![
             ("Authorization".into(), "Bearer secret".into()),
             ("Content-Type".into(), "application/json".into()),
@@ -732,29 +802,48 @@ mod tests {
         assert_eq!(response(perform_blocking(effect)).status, 200);
         let head = seen_rx.recv().unwrap().to_ascii_lowercase();
         assert!(head.starts_with("get /done "), "{head}");
-        assert!(!head.contains("authorization") && !head.contains("content-type"), "{head}");
+        assert!(
+            !head.contains("authorization") && !head.contains("content-type"),
+            "{head}"
+        );
         assert!(head.contains("x-keep: 1"), "{head}");
     }
 
     #[test]
     fn failures_map_to_the_contract_kinds() {
         // Nothing listens: bind a port, then free it.
-        let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let dead = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let refused = failure(perform_blocking(effect(
             "GET",
             &format!("http://127.0.0.1:{dead}/"),
             HttpGrant::AnyHost,
         )));
         assert_eq!(refused.kind, HttpFailureKind::Network);
-        assert!(refused.message.contains(&format!("127.0.0.1:{dead}")), "{}", refused.message);
+        assert!(
+            refused.message.contains(&format!("127.0.0.1:{dead}")),
+            "{}",
+            refused.message
+        );
 
         let silent = serve(|_| None);
-        let mut slow = effect("GET", &format!("http://127.0.0.1:{silent}/"), HttpGrant::AnyHost);
+        let mut slow = effect(
+            "GET",
+            &format!("http://127.0.0.1:{silent}/"),
+            HttpGrant::AnyHost,
+        );
         slow.request.timeout_ms = Some(150);
         let started = std::time::Instant::now();
         let timed_out = failure(perform_blocking(slow));
         assert_eq!(timed_out.kind, HttpFailureKind::Timeout);
-        assert!(timed_out.message.contains("150 ms"), "{}", timed_out.message);
+        assert!(
+            timed_out.message.contains("150 ms"),
+            "{}",
+            timed_out.message
+        );
         assert!(started.elapsed() < Duration::from_secs(3));
 
         let garbage = serve(|_| Some(b"SSH-2.0-OpenSSH\r\n".to_vec()));
@@ -763,13 +852,21 @@ mod tests {
             &format!("http://127.0.0.1:{garbage}/"),
             HttpGrant::AnyHost,
         )));
-        assert_eq!(not_http.kind, HttpFailureKind::InvalidResponse, "{}", not_http.message);
+        assert_eq!(
+            not_http.kind,
+            HttpFailureKind::InvalidResponse,
+            "{}",
+            not_http.message
+        );
 
         // Declared too large: refused from the header alone.
         let declared = serve(|_| {
             Some(
-                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", MAX_HTTP_RESPONSE_BODY_BYTES + 1)
-                    .into_bytes(),
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                    MAX_HTTP_RESPONSE_BODY_BYTES + 1
+                )
+                .into_bytes(),
             )
         });
         let too_large = failure(perform_blocking(effect(
@@ -809,7 +906,9 @@ mod tests {
     /// Roots that trust the test certificate and nothing else.
     fn test_roots() -> TlsRoots {
         let mut store = rustls::RootCertStore::empty();
-        store.add(test_certificate()).expect("the test certificate is a valid root");
+        store
+            .add(test_certificate())
+            .expect("the test certificate is a valid root");
         TlsRoots::from_store(store)
     }
 
@@ -857,23 +956,36 @@ mod tests {
 
         // By IP literal and by name: the certificate names both.
         for host in ["127.0.0.1", "localhost"] {
-            let mut effect =
-                effect("POST", &format!("https://{host}:{port}/items?x=1"), HttpGrant::AnyHost);
+            let mut effect = effect(
+                "POST",
+                &format!("https://{host}:{port}/items?x=1"),
+                HttpGrant::AnyHost,
+            );
             effect.request.body = Some(b"payload".to_vec());
             let response = response(perform_blocking_with(effect, &roots));
-            assert_eq!((response.status, response.body.as_slice()), (200, b"secret".as_slice()));
+            assert_eq!(
+                (response.status, response.body.as_slice()),
+                (200, b"secret".as_slice())
+            );
 
             // The request arrived inside the TLS session, intact.
             let head = seen_rx.recv().unwrap().to_ascii_lowercase();
             assert!(head.starts_with("post /items?x=1 http/1.1\r\n"), "{head}");
-            assert!(head.contains(&format!("\r\nhost: {host}:{port}\r\n")), "{head}");
+            assert!(
+                head.contains(&format!("\r\nhost: {host}:{port}\r\n")),
+                "{head}"
+            );
             assert!(head.ends_with("\r\n\r\npayload"), "{head}");
         }
 
         // A redirect from plain HTTP to the HTTPS server is followed too.
         let hop = serve(move |_| Some(redirect(307, &format!("https://127.0.0.1:{port}/moved"))));
         let landed = response(perform_blocking_with(
-            effect("GET", &format!("http://127.0.0.1:{hop}/"), HttpGrant::AnyHost),
+            effect(
+                "GET",
+                &format!("http://127.0.0.1:{hop}/"),
+                HttpGrant::AnyHost,
+            ),
             &roots,
         ));
         assert_eq!(landed.body, b"secret");
@@ -893,19 +1005,34 @@ mod tests {
         // certificate; neither does an empty store.
         let empty = TlsRoots::from_store(rustls::RootCertStore::empty());
         for roots in [TlsRoots::webpki(), empty] {
-            let refused =
-                failure(perform_blocking_with(effect("GET", &url, HttpGrant::AnyHost), &roots));
-            assert_eq!(refused.kind, HttpFailureKind::Network, "{}", refused.message);
+            let refused = failure(perform_blocking_with(
+                effect("GET", &url, HttpGrant::AnyHost),
+                &roots,
+            ));
+            assert_eq!(
+                refused.kind,
+                HttpFailureKind::Network,
+                "{}",
+                refused.message
+            );
             assert!(
-                refused.message.contains(&format!("TLS handshake with 127.0.0.1:{port} failed"))
-                    && refused.message.contains("the server's certificate is not trusted"),
+                refused
+                    .message
+                    .contains(&format!("TLS handshake with 127.0.0.1:{port} failed"))
+                    && refused
+                        .message
+                        .contains("the server's certificate is not trusted"),
                 "{}",
                 refused.message
             );
         }
         // `perform_blocking` is the production default: same refusal.
         let refused = failure(perform_blocking(effect("GET", &url, HttpGrant::AnyHost)));
-        assert!(refused.message.contains("certificate is not trusted"), "{}", refused.message);
+        assert!(
+            refused.message.contains("certificate is not trusted"),
+            "{}",
+            refused.message
+        );
         // No request was ever sent to the server.
         assert!(seen_rx.try_recv().is_err());
 
@@ -919,11 +1046,24 @@ mod tests {
             }
         });
         let not_tls = failure(perform_blocking_with(
-            effect("GET", &format!("https://127.0.0.1:{plain}/"), HttpGrant::AnyHost),
+            effect(
+                "GET",
+                &format!("https://127.0.0.1:{plain}/"),
+                HttpGrant::AnyHost,
+            ),
             &test_roots(),
         ));
-        assert_eq!(not_tls.kind, HttpFailureKind::Network, "{}", not_tls.message);
-        assert!(!not_tls.message.contains("not trusted"), "{}", not_tls.message);
+        assert_eq!(
+            not_tls.kind,
+            HttpFailureKind::Network,
+            "{}",
+            not_tls.message
+        );
+        assert!(
+            !not_tls.message.contains("not trusted"),
+            "{}",
+            not_tls.message
+        );
     }
 
     #[test]
@@ -936,7 +1076,11 @@ mod tests {
         };
         let job = || HttpJob {
             scope: "m".into(),
-            effect: effect("GET", &format!("https://127.0.0.1:{port}/"), HttpGrant::AnyHost),
+            effect: effect(
+                "GET",
+                &format!("https://127.0.0.1:{port}/"),
+                HttpGrant::AnyHost,
+            ),
         };
 
         let trusting = HttpPool::with_roots(test_roots(), report.clone());
@@ -970,15 +1114,24 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         let done_tx = Mutex::new(done_tx);
         let pool = HttpPool::new(move |done: HttpDone, _: &HttpPoolHandle| {
-            lock(&done_tx, "test").send((done.scope, done.id, done.outcome)).unwrap();
+            lock(&done_tx, "test")
+                .send((done.scope, done.id, done.outcome))
+                .unwrap();
         });
         let handle = pool.handle();
         let started = std::time::Instant::now();
         const JOBS: u64 = 6;
         for n in 0..JOBS {
-            let mut effect = effect("GET", &format!("http://127.0.0.1:{port}/"), HttpGrant::AnyHost);
+            let mut effect = effect(
+                "GET",
+                &format!("http://127.0.0.1:{port}/"),
+                HttpGrant::AnyHost,
+            );
             effect.id = HttpRequestId(n);
-            handle.submit(HttpJob { scope: "m".into(), effect });
+            handle.submit(HttpJob {
+                scope: "m".into(),
+                effect,
+            });
         }
         let mut ids: Vec<u64> = (0..JOBS)
             .map(|_| {
@@ -990,12 +1143,21 @@ mod tests {
             .collect();
         ids.sort_unstable();
         assert_eq!(ids, (0..JOBS).collect::<Vec<_>>());
-        assert!(started.elapsed() < Duration::from_millis(1500), "ran sequentially");
-        assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err(), "reported once each");
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "ran sequentially"
+        );
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "reported once each"
+        );
 
         // After shutdown a job is still reported — as a failure.
         drop(pool);
-        handle.submit(HttpJob { scope: "m".into(), effect: effect("GET", "http://127.0.0.1:1/", HttpGrant::AnyHost) });
+        handle.submit(HttpJob {
+            scope: "m".into(),
+            effect: effect("GET", "http://127.0.0.1:1/", HttpGrant::AnyHost),
+        });
         let (_, _, outcome) = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(failure(outcome).kind, HttpFailureKind::Network);
     }

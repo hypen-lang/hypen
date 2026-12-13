@@ -30,8 +30,14 @@ fn count(state_json: &str) -> i64 {
 fn ffi_surface_drives_both_abis() {
     let host = HypenModuleHost::new().unwrap();
 
-    host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into()).unwrap();
-    host.register("acounter".into(), ASYNC_COUNTER.to_vec(), ASYNC_COUNTER_GRANTS.into()).unwrap();
+    host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into())
+        .unwrap();
+    host.register(
+        "acounter".into(),
+        ASYNC_COUNTER.to_vec(),
+        ASYNC_COUNTER_GRANTS.into(),
+    )
+    .unwrap();
 
     // v0.1 sync module.
     let id = host.instantiate("counter".into()).unwrap();
@@ -57,7 +63,10 @@ fn ffi_surface_drives_both_abis() {
     assert_eq!(aout["state"]["count"], 6, "wire: {aout}");
 
     let actions = host.actions(aid).unwrap();
-    assert!(actions.contains(&"tick".to_string()), "actions: {actions:?}");
+    assert!(
+        actions.contains(&"tick".to_string()),
+        "actions: {actions:?}"
+    );
     host.destroy(id).unwrap();
     host.destroy(aid).unwrap();
 }
@@ -71,7 +80,8 @@ fn ffi_data_dir_persists_across_hosts() {
 
     {
         let host = HypenModuleHost::with_config(config.clone()).unwrap();
-        host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into()).unwrap();
+        host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into())
+            .unwrap();
         let id = host.instantiate("counter".into()).unwrap();
         let mut state = host.init(id, "{}".into()).unwrap();
         for _ in 0..2 {
@@ -87,7 +97,8 @@ fn ffi_data_dir_persists_across_hosts() {
     }
 
     let host = HypenModuleHost::with_config(config).unwrap();
-    host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into()).unwrap();
+    host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into())
+        .unwrap();
     let id = host.instantiate("counter".into()).unwrap();
     let restored = host.init(id, "{}".into()).unwrap();
     assert_eq!(count(&restored), 2, "state survived across host objects");
@@ -98,7 +109,8 @@ fn ffi_data_dir_persists_across_hosts() {
 #[test]
 fn ffi_interpreter_mode_runs_modules() {
     let host = HypenModuleHost::with_config(r#"{"interpreter": true}"#.into()).unwrap();
-    host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into()).unwrap();
+    host.register("counter".into(), COUNTER.to_vec(), COUNTER_GRANTS.into())
+        .unwrap();
     let id = host.instantiate("counter".into()).unwrap();
     let state = host.init(id, "{}".into()).unwrap();
     let out: serde_json::Value = serde_json::from_str(
@@ -115,16 +127,29 @@ fn ffi_interpreter_mode_runs_modules() {
 #[test]
 fn ffi_empty_manifest_is_least_privilege() {
     let host = HypenModuleHost::new().unwrap();
-    host.register("counter".into(), COUNTER.to_vec(), String::new()).unwrap();
+    host.register("counter".into(), COUNTER.to_vec(), String::new())
+        .unwrap();
     let err = host.instantiate("counter".into()).unwrap_err();
-    assert!(format!("{err}").contains("cloud"), "denial names the import: {err}");
+    assert!(
+        format!("{err}").contains("cloud"),
+        "denial names the import: {err}"
+    );
 
-    host.register("fetcher".into(), FETCHER.to_vec(), "{}".into()).unwrap();
+    host.register("fetcher".into(), FETCHER.to_vec(), "{}".into())
+        .unwrap();
     let err = host.instantiate("fetcher".into()).unwrap_err();
-    assert!(format!("{err}").contains("http"), "denial names the import: {err}");
+    assert!(
+        format!("{err}").contains("http"),
+        "denial names the import: {err}"
+    );
 
     // ...and the explicit grant links it.
-    host.register("fetcher".into(), FETCHER.to_vec(), r#"{"http": true}"#.into()).unwrap();
+    host.register(
+        "fetcher".into(),
+        FETCHER.to_vec(),
+        r#"{"http": true}"#.into(),
+    )
+    .unwrap();
     host.instantiate("fetcher".into()).unwrap();
 }
 
@@ -140,7 +165,10 @@ fn ffi_manifest_denies_http() {
     )
     .unwrap();
     let err = host.instantiate("fetcher".into()).unwrap_err();
-    assert!(format!("{err}").contains("http"), "denial names the import: {err}");
+    assert!(
+        format!("{err}").contains("http"),
+        "denial names the import: {err}"
+    );
 }
 
 /// Liveness and link denials over FFI: asked of the host, not inferred from
@@ -154,15 +182,24 @@ fn ffi_reports_liveness_denials_and_takes_a_cache_dir() {
     assert!(cache.is_dir(), "the cache directory was created");
 
     // A denied module: the missing grants as data.
-    host.register("net".into(), FETCHER.to_vec(), r#"{"storage": ["app", "cloud"]}"#.into()).unwrap();
+    host.register(
+        "net".into(),
+        FETCHER.to_vec(),
+        r#"{"storage": ["app", "cloud"]}"#.into(),
+    )
+    .unwrap();
     assert!(host.instantiate("net".into()).is_err());
     let denied: serde_json::Value =
         serde_json::from_str(&host.denied_capabilities("net".into())).unwrap();
     let denied = denied.as_array().unwrap();
     assert_eq!(denied.len(), 1, "{denied:?}");
     assert_eq!(denied[0]["grant"], "http");
-    assert!(denied[0]["import"].as_str().unwrap().starts_with("wasi:http/"));
-    host.register("counter".into(), COUNTER.to_vec(), "".into()).unwrap();
+    assert!(denied[0]["import"]
+        .as_str()
+        .unwrap()
+        .starts_with("wasi:http/"));
+    host.register("counter".into(), COUNTER.to_vec(), "".into())
+        .unwrap();
     let denied: serde_json::Value =
         serde_json::from_str(&host.denied_capabilities("counter".into())).unwrap();
     assert_eq!(
@@ -172,16 +209,28 @@ fn ffi_reports_liveness_denials_and_takes_a_cache_dir() {
     assert_eq!(host.denied_capabilities("nobody".into()), "[]");
 
     // A live instance, then one killed by the call deadline.
-    host.register("acounter".into(), ASYNC_COUNTER.to_vec(), ASYNC_COUNTER_GRANTS.into()).unwrap();
+    host.register(
+        "acounter".into(),
+        ASYNC_COUNTER.to_vec(),
+        ASYNC_COUNTER_GRANTS.into(),
+    )
+    .unwrap();
     assert_eq!(host.denied_capabilities("acounter".into()), "[]");
     let id = host.instantiate("acounter".into()).unwrap();
     let state = host.init(id, "{}".into()).unwrap();
     assert!(host.is_alive(id));
     assert_eq!(host.death_reason(id), None);
-    assert!(host.dispatch(id, state, "spin".into(), "{}".into(), "".into()).is_err());
+    assert!(host
+        .dispatch(id, state, "spin".into(), "{}".into(), "".into())
+        .is_err());
     assert!(!host.is_alive(id));
-    let reason = host.death_reason(id).expect("a killed instance has a reason");
-    assert!(reason.contains("module 'acounter' export `dispatch` exceeded its 300 ms"), "{reason}");
+    let reason = host
+        .death_reason(id)
+        .expect("a killed instance has a reason");
+    assert!(
+        reason.contains("module 'acounter' export `dispatch` exceeded its 300 ms"),
+        "{reason}"
+    );
     host.destroy(id).unwrap();
     assert!(!host.is_alive(id));
     assert_eq!(host.death_reason(id), None);
@@ -190,7 +239,10 @@ fn ffi_reports_liveness_denials_and_takes_a_cache_dir() {
     let file = dir.path().join("file");
     std::fs::write(&file, "x").unwrap();
     let config = serde_json::json!({ "cacheDir": file }).to_string();
-    let err = HypenModuleHost::with_config(config).err().expect("refused").to_string();
+    let err = HypenModuleHost::with_config(config)
+        .err()
+        .expect("refused")
+        .to_string();
     assert!(err.contains("is not a directory"), "{err}");
 }
 
@@ -205,18 +257,31 @@ fn ffi_reports_queued_http_requests_and_takes_http_hosts() {
     let host = HypenModuleHost::new().unwrap();
 
     let err = host
-        .register("net".into(), DEFERRED.to_vec(), r#"{"http": true, "httpHosts": ["https://x"]}"#.into())
+        .register(
+            "net".into(),
+            DEFERRED.to_vec(),
+            r#"{"http": true, "httpHosts": ["https://x"]}"#.into(),
+        )
         .unwrap_err();
     assert!(err.to_string().contains("drop the scheme"), "{err}");
 
     let manifest = r#"{"http": true, "httpHosts": ["*.example.com"]}"#;
-    host.register("net".into(), DEFERRED.to_vec(), manifest.into()).unwrap();
+    host.register("net".into(), DEFERRED.to_vec(), manifest.into())
+        .unwrap();
     let id = host.instantiate("net".into()).unwrap();
     let state = host.init(id, "{}".into()).unwrap();
 
     let payload = r#"{"url": "https://api.example.com/v1", "method": "POST", "body": "hi",
                       "headers": {"x-a": "1"}, "tag": "t"}"#;
-    let out = host.dispatch(id, state.clone(), "get".into(), payload.into(), String::new()).unwrap();
+    let out = host
+        .dispatch(
+            id,
+            state.clone(),
+            "get".into(),
+            payload.into(),
+            String::new(),
+        )
+        .unwrap();
     let out: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(
         out["httpRequests"],
@@ -233,9 +298,21 @@ fn ffi_reports_queued_http_requests_and_takes_http_hosts() {
 
     // Outside the allowlist: refused at `send`, nothing queued.
     let out = host
-        .dispatch(id, state, "get".into(), r#"{"url": "https://evil.test/"}"#.into(), String::new())
+        .dispatch(
+            id,
+            state,
+            "get".into(),
+            r#"{"url": "https://evil.test/"}"#.into(),
+            String::new(),
+        )
         .unwrap();
     let out: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(out["httpRequests"], serde_json::json!([]));
-    assert!(out["state"]["sendError"].as_str().unwrap().contains("'evil.test:443'"), "{out}");
+    assert!(
+        out["state"]["sendError"]
+            .as_str()
+            .unwrap()
+            .contains("'evil.test:443'"),
+        "{out}"
+    );
 }

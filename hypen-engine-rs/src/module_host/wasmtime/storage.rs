@@ -464,10 +464,15 @@ mod tests {
         assert_eq!(modified(&reader, &r), Some(10));
         set_now(20);
         // Stale version and an over-quota value: refused, stamp unchanged.
-        assert!(writer.bucket_compare_and_set(&w, "k", Some(7), vec![2]).is_err());
+        assert!(writer
+            .bucket_compare_and_set(&w, "k", Some(7), vec![2])
+            .is_err());
         assert!(writer.bucket_set(&w, "k", vec![0; 17]).is_err());
         assert_eq!(modified(&reader, &r), Some(10));
-        assert_eq!(writer.bucket_compare_and_set(&w, "k", Some(1), vec![2]), Ok(2));
+        assert_eq!(
+            writer.bucket_compare_and_set(&w, "k", Some(1), vec![2]),
+            Ok(2)
+        );
         assert_eq!(modified(&reader, &r), Some(20));
         assert!(writer.bucket_delete(&w, "k").unwrap());
         assert_eq!(modified(&reader, &r), None);
