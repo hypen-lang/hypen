@@ -21,6 +21,22 @@
 //! same for both kinds of request and no HTTP stack is added to the build.
 //! HTTP/1.1 only, one connection per hop, no proxy support, no response
 //! decompression (no `Accept-Encoding` is sent unless the module sets one).
+//! The roots are a value ([`TlsRoots`]): production code uses
+//! [`TlsRoots::webpki`], tests inject their own.
+//!
+//! ## What the allowlist does not cover
+//!
+//! `httpHosts` is matched against the host *name* in the URL, per hop. Which
+//! address that name resolves to is decided by the system resolver when the
+//! connection is made, and is not checked: an allow-listed name that
+//! resolves (or is later re-pointed — DNS rebinding) to a loopback, link-local
+//! or private address is connected to like any other. A module granted
+//! `http` can therefore reach whatever the allow-listed names resolve to
+//! from this machine, and one granted every host (`http` without
+//! `httpHosts`) can reach services bound to `localhost`. Grant `http` to a
+//! module you would let make requests from this machine, and list only
+//! names whose DNS you trust. For `https` the server must also present a
+//! certificate valid for the name, which a re-pointed name cannot.
 
 use std::collections::VecDeque;
 use std::io::Cursor;
@@ -67,11 +83,12 @@ impl AsRef<[u8]> for SharedBody {
 
 type RequestBody = Full<Cursor<SharedBody>>;
 
-/// Perform `effect`'s request and say how it ended. Never panics and never
-/// takes longer than the request's time budget.
-pub async fn perform(effect: HttpEffect) -> HttpOutcome {
+/// Perform `effect`'s request and say how it ended, verifying `https`
+/// servers against `roots`. Never panics and never takes longer than the
+/// request's time budget.
+pub async fn perform(effect: HttpEffect, roots: &TlsRoots) -> HttpOutcome {
     let budget = Duration::from_millis(u64::from(effect.request.effective_timeout_ms()));
-    match tokio::time::timeout(budget, exchange(effect)).await {
+    match tokio::time::timeout(budget, exchange(effect, roots)).await {
         Ok(Ok(response)) => HttpOutcome::Response(response),
         Ok(Err(failure)) => HttpOutcome::Failure(failure),
         Err(_) => HttpOutcome::Failure(failed(
@@ -81,7 +98,7 @@ pub async fn perform(effect: HttpEffect) -> HttpOutcome {
     }
 }
 
-async fn exchange(effect: HttpEffect) -> Result<HttpResponse, Failed> {
+async fn exchange(effect: HttpEffect, roots: &TlsRoots) -> Result<HttpResponse, Failed> {
     let HttpEffect { request, url, grant, .. } = effect;
     let mut url = url;
     let mut method = request.method;
@@ -89,7 +106,7 @@ async fn exchange(effect: HttpEffect) -> Result<HttpResponse, Failed> {
     let mut body = request.body.map(|bytes| SharedBody(Arc::new(bytes)));
 
     for hop in 0..=MAX_HTTP_REDIRECTS {
-        let response = send(&url, &method, &headers, body.clone()).await?;
+        let response = send(&url, &method, &headers, body.clone(), roots).await?;
         let Some(location) = redirect_location(&response) else {
             return Ok(response);
         };
@@ -164,6 +181,7 @@ async fn send(
     method: &str,
     headers: &[(String, String)],
     body: Option<SharedBody>,
+    roots: &TlsRoots,
 ) -> Result<HttpResponse, Failed> {
     let request = build_request(url, method, headers, body)?;
 
@@ -182,10 +200,11 @@ async fn send(
         HttpScheme::Https => {
             let name = rustls::pki_types::ServerName::try_from(url.connect_host().to_string())
                 .map_err(|e| network("TLS to", &e))?;
-            let tls = tls_connector()
+            let tls = roots
+                .connector()
                 .connect(name, tcp)
                 .await
-                .map_err(|e| network("TLS handshake with", &e))?;
+                .map_err(|e| tls_failure(url, &e))?;
             roundtrip(TokioIo::new(tls), request).await?
         }
     };
@@ -290,20 +309,58 @@ where
     result
 }
 
-/// The TLS client configuration: the Mozilla root program as bundled by
-/// `webpki-roots` — the trust store `wasmtime-wasi-http` uses for blocking
-/// `wasi:http`. Built once.
-fn tls_connector() -> tokio_rustls::TlsConnector {
-    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-    let config = CONFIG.get_or_init(|| {
-        let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.into() };
-        Arc::new(
+/// A failed TLS handshake as the contract's `network` kind. A certificate
+/// the client does not accept is the case a module author meets (a
+/// self-signed or private-CA server, an expired certificate, the wrong
+/// name), so the message says that in words before rustls' own.
+fn tls_failure(url: &HttpUrl, error: &std::io::Error) -> Failed {
+    let rejected_certificate = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+        .is_some_and(|e| matches!(e, rustls::Error::InvalidCertificate(_)));
+    let (host, port) = (url.host(), url.port());
+    let message = if rejected_certificate {
+        format!(
+            "TLS handshake with {host}:{port} failed: the server's certificate is not trusted \
+             ({error})"
+        )
+    } else {
+        format!("TLS handshake with {host}:{port} failed: {error}")
+    };
+    failed(HttpFailureKind::Network, message)
+}
+
+/// The certificate authorities an `https` server is verified against.
+#[derive(Clone)]
+pub struct TlsRoots(Arc<rustls::ClientConfig>);
+
+impl TlsRoots {
+    /// The Mozilla root program as bundled by `webpki-roots` — the trust
+    /// store `wasmtime-wasi-http` uses for blocking `wasi:http`. What the
+    /// runtime uses; built once.
+    pub fn webpki() -> Self {
+        static BUNDLED: OnceLock<TlsRoots> = OnceLock::new();
+        BUNDLED
+            .get_or_init(|| {
+                Self::from_store(rustls::RootCertStore {
+                    roots: webpki_roots::TLS_SERVER_ROOTS.into(),
+                })
+            })
+            .clone()
+    }
+
+    /// Exactly `roots`, nothing bundled.
+    pub fn from_store(roots: rustls::RootCertStore) -> Self {
+        TlsRoots(Arc::new(
             rustls::ClientConfig::builder()
                 .with_root_certificates(roots)
                 .with_no_client_auth(),
-        )
-    });
-    tokio_rustls::TlsConnector::from(Arc::clone(config))
+        ))
+    }
+
+    fn connector(&self) -> tokio_rustls::TlsConnector {
+        tokio_rustls::TlsConnector::from(Arc::clone(&self.0))
+    }
 }
 
 // ── the worker pool ─────────────────────────────────────────────────────────
@@ -334,6 +391,7 @@ struct Shared {
     queue: Mutex<Queue>,
     wake: Condvar,
     on_done: Box<OnDone>,
+    roots: TlsRoots,
 }
 
 /// The worker pool. Dropping it stops idle workers and discards queued jobs;
@@ -350,10 +408,19 @@ pub struct HttpPoolHandle {
 }
 
 impl HttpPool {
-    /// Create a pool. No thread is started until the first job. `on_done`
-    /// runs on a worker thread for every submitted job, with a handle so it
-    /// can submit the requests a completion queued in turn.
+    /// Create a pool verifying `https` servers against the bundled roots
+    /// ([`TlsRoots::webpki`]). No thread is started until the first job.
+    /// `on_done` runs on a worker thread for every submitted job, with a
+    /// handle so it can submit the requests a completion queued in turn.
     pub fn new<F>(on_done: F) -> Self
+    where
+        F: Fn(HttpDone, &HttpPoolHandle) + Send + Sync + 'static,
+    {
+        Self::with_roots(TlsRoots::webpki(), on_done)
+    }
+
+    /// [`new`](Self::new), verifying `https` servers against `roots`.
+    pub fn with_roots<F>(roots: TlsRoots, on_done: F) -> Self
     where
         F: Fn(HttpDone, &HttpPoolHandle) + Send + Sync + 'static,
     {
@@ -361,6 +428,7 @@ impl HttpPool {
             queue: Mutex::new(Queue { jobs: VecDeque::new(), workers: 0, idle: 0, stop: false }),
             wake: Condvar::new(),
             on_done: Box::new(on_done),
+            roots,
         });
         HttpPool { shared }
     }
@@ -457,7 +525,7 @@ fn work(handle: &HttpPoolHandle) {
         let HttpJob { scope, effect } = job;
         let id = effect.id;
         let outcome = match &runtime {
-            Ok(runtime) => runtime.block_on(perform(effect)),
+            Ok(runtime) => runtime.block_on(perform(effect, &shared.roots)),
             Err(e) => HttpOutcome::Failure(failed(
                 HttpFailureKind::Network,
                 format!("could not start an I/O runtime for the request: {e}"),
@@ -467,10 +535,16 @@ fn work(handle: &HttpPoolHandle) {
     }
 }
 
-/// Perform one request on the calling thread (the REPL has no pool).
+/// Perform one request on the calling thread (the REPL has no pool), with
+/// the bundled roots.
 pub fn perform_blocking(effect: HttpEffect) -> HttpOutcome {
+    perform_blocking_with(effect, &TlsRoots::webpki())
+}
+
+/// [`perform_blocking`], verifying an `https` server against `roots`.
+pub fn perform_blocking_with(effect: HttpEffect, roots: &TlsRoots) -> HttpOutcome {
     match tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build() {
-        Ok(runtime) => runtime.block_on(perform(effect)),
+        Ok(runtime) => runtime.block_on(perform(effect, roots)),
         Err(e) => HttpOutcome::Failure(failed(
             HttpFailureKind::Network,
             format!("could not start an I/O runtime for the request: {e}"),
@@ -483,7 +557,7 @@ mod tests {
     use super::*;
     use hypen_engine::module_host::{HttpGrant, HttpRequest};
     use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream as StdTcpStream};
+    use std::net::TcpListener;
     use std::sync::mpsc;
 
     /// A one-thread HTTP/1.1 server: answers each connection with what
@@ -511,7 +585,7 @@ mod tests {
     }
 
     /// Read a request up to the end of its body (by `content-length`).
-    fn read_head(stream: &mut StdTcpStream) -> String {
+    fn read_head(stream: &mut impl Read) -> String {
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 1024];
         loop {
@@ -717,6 +791,163 @@ mod tests {
             HttpGrant::AnyHost,
         )));
         assert_eq!(too_large.kind, HttpFailureKind::TooLarge);
+    }
+
+    // ── TLS ────────────────────────────────────────────────────────────────
+    //
+    // The certificate and key are test-only and committed on purpose
+    // (`tests/fixtures/tls/README.md`): self-signed, valid for `localhost`
+    // and `127.0.0.1`, trusted by nothing but the tests below that inject it.
+
+    const TEST_CERT: &[u8] = include_bytes!("../../../tests/fixtures/tls/localhost.cert.der");
+    const TEST_KEY: &[u8] = include_bytes!("../../../tests/fixtures/tls/localhost.key.der");
+
+    fn test_certificate() -> rustls::pki_types::CertificateDer<'static> {
+        rustls::pki_types::CertificateDer::from(TEST_CERT.to_vec())
+    }
+
+    /// Roots that trust the test certificate and nothing else.
+    fn test_roots() -> TlsRoots {
+        let mut store = rustls::RootCertStore::empty();
+        store.add(test_certificate()).expect("the test certificate is a valid root");
+        TlsRoots::from_store(store)
+    }
+
+    /// [`serve`] over TLS, presenting the test certificate. A connection
+    /// whose handshake fails (the client refused the certificate) is dropped.
+    fn serve_tls<F>(respond: F) -> u16
+    where
+        F: Fn(&str) -> Vec<u8> + Send + 'static,
+    {
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(TEST_KEY.to_vec());
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![test_certificate()], key.into())
+            .expect("the test key matches the test certificate");
+        let config = Arc::new(config);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let Ok(connection) = rustls::ServerConnection::new(Arc::clone(&config)) else {
+                    continue;
+                };
+                let mut tls = rustls::StreamOwned::new(connection, stream);
+                let head = read_head(&mut tls);
+                if head.is_empty() {
+                    continue;
+                }
+                let _ = tls.write_all(&respond(&head));
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn an_https_request_completes_against_a_trusted_root() {
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let port = serve_tls(move |head| {
+            seen_tx.send(head.to_string()).unwrap();
+            ok("secret")
+        });
+        let roots = test_roots();
+
+        // By IP literal and by name: the certificate names both.
+        for host in ["127.0.0.1", "localhost"] {
+            let mut effect =
+                effect("POST", &format!("https://{host}:{port}/items?x=1"), HttpGrant::AnyHost);
+            effect.request.body = Some(b"payload".to_vec());
+            let response = response(perform_blocking_with(effect, &roots));
+            assert_eq!((response.status, response.body.as_slice()), (200, b"secret".as_slice()));
+
+            // The request arrived inside the TLS session, intact.
+            let head = seen_rx.recv().unwrap().to_ascii_lowercase();
+            assert!(head.starts_with("post /items?x=1 http/1.1\r\n"), "{head}");
+            assert!(head.contains(&format!("\r\nhost: {host}:{port}\r\n")), "{head}");
+            assert!(head.ends_with("\r\n\r\npayload"), "{head}");
+        }
+
+        // A redirect from plain HTTP to the HTTPS server is followed too.
+        let hop = serve(move |_| Some(redirect(307, &format!("https://127.0.0.1:{port}/moved"))));
+        let landed = response(perform_blocking_with(
+            effect("GET", &format!("http://127.0.0.1:{hop}/"), HttpGrant::AnyHost),
+            &roots,
+        ));
+        assert_eq!(landed.body, b"secret");
+        assert!(seen_rx.recv().unwrap().starts_with("GET /moved "));
+    }
+
+    #[test]
+    fn an_untrusted_certificate_is_a_network_failure_that_says_so() {
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let port = serve_tls(move |head| {
+            seen_tx.send(head.to_string()).unwrap();
+            ok("secret")
+        });
+        let url = format!("https://127.0.0.1:{port}/");
+
+        // The production roots (webpki-roots) do not know the test
+        // certificate; neither does an empty store.
+        let empty = TlsRoots::from_store(rustls::RootCertStore::empty());
+        for roots in [TlsRoots::webpki(), empty] {
+            let refused =
+                failure(perform_blocking_with(effect("GET", &url, HttpGrant::AnyHost), &roots));
+            assert_eq!(refused.kind, HttpFailureKind::Network, "{}", refused.message);
+            assert!(
+                refused.message.contains(&format!("TLS handshake with 127.0.0.1:{port} failed"))
+                    && refused.message.contains("the server's certificate is not trusted"),
+                "{}",
+                refused.message
+            );
+        }
+        // `perform_blocking` is the production default: same refusal.
+        let refused = failure(perform_blocking(effect("GET", &url, HttpGrant::AnyHost)));
+        assert!(refused.message.contains("certificate is not trusted"), "{}", refused.message);
+        // No request was ever sent to the server.
+        assert!(seen_rx.try_recv().is_err());
+
+        // A server that does not speak TLS at all is a network failure too,
+        // without the certificate wording.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let plain = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.write_all(&ok("x"));
+            }
+        });
+        let not_tls = failure(perform_blocking_with(
+            effect("GET", &format!("https://127.0.0.1:{plain}/"), HttpGrant::AnyHost),
+            &test_roots(),
+        ));
+        assert_eq!(not_tls.kind, HttpFailureKind::Network, "{}", not_tls.message);
+        assert!(!not_tls.message.contains("not trusted"), "{}", not_tls.message);
+    }
+
+    #[test]
+    fn the_pool_verifies_against_the_roots_it_was_given() {
+        let port = serve_tls(|_| ok("pooled"));
+        let (done_tx, done_rx) = mpsc::channel();
+        let done_tx = Arc::new(Mutex::new(done_tx));
+        let report = move |done: HttpDone, _: &HttpPoolHandle| {
+            lock(&done_tx, "test").send(done.outcome).unwrap();
+        };
+        let job = || HttpJob {
+            scope: "m".into(),
+            effect: effect("GET", &format!("https://127.0.0.1:{port}/"), HttpGrant::AnyHost),
+        };
+
+        let trusting = HttpPool::with_roots(test_roots(), report.clone());
+        trusting.handle().submit(job());
+        let outcome = done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(response(outcome).body, b"pooled");
+
+        let production = HttpPool::new(report);
+        production.handle().submit(job());
+        let outcome = done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(failure(outcome).kind, HttpFailureKind::Network);
     }
 
     #[test]
