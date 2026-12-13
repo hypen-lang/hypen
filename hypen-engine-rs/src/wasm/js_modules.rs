@@ -101,7 +101,8 @@ struct Thrown {
     message: String,
     scope: Option<String>,
     /// `register` / `instantiate` / `init` / `actions` / `onDestroyed` /
-    /// `destroy`: the host call that failed.
+    /// `destroy`: the host call that failed; `resume`: the state handed to
+    /// `registerHostedModule` was refused.
     stage: Option<&'static str>,
     /// [`HostError::code`] of the host failure.
     host_code: Option<&'static str>,
@@ -221,6 +222,47 @@ fn actions_arg(actions: JsValue) -> Result<Option<Vec<String>>, Thrown> {
         .map(Some)
         .map_err(|e| invalid("actions", format!("expected an array of strings ({e})")))
 }
+
+/// The `state` of a module being resumed (`registerHostedModule`): nothing
+/// at all is `None` (a new module — run `init`), a plain JSON object is the
+/// state to seed, anything else is refused. Checked before the host is
+/// asked for an instance, so a refusal leaves nothing behind.
+fn resume_state_arg(scope: &str, state: JsValue) -> Result<Option<serde_json::Value>, Thrown> {
+    if state.is_undefined() || state.is_null() {
+        return Ok(None);
+    }
+    let refuse = |why: String| {
+        let mut thrown = Thrown::new(
+            "invalidState",
+            format!("[{scope}] the state to resume the module with {why}"),
+        )
+        .scope(scope);
+        thrown.stage = Some("resume");
+        thrown
+    };
+    let value: serde_json::Value = serde_wasm_bindgen::from_value(state)
+        .map_err(|e| refuse(format!("is not JSON ({e})")))?;
+    if !value.is_object() {
+        return Err(refuse("must be a JSON object".into()));
+    }
+    Ok(Some(value))
+}
+
+/// The optional features of the hosted-module surface this engine build
+/// has, for callers that must run against older engines too:
+///
+/// - `"resume-state"`: `registerHostedModule` takes a sixth argument, the
+///   state of a module being resumed (no `init`).
+/// - `"list-template-components"`: the free function
+///   `listTemplateComponents(source)` exists.
+///
+/// An engine without this function has none of them.
+#[wasm_bindgen(js_name = hostedFeatures)]
+pub fn hosted_features() -> Vec<String> {
+    HOSTED_FEATURES.iter().map(ToString::to_string).collect()
+}
+
+const HOSTED_FEATURES: [&str; 2] = ["resume-state", "list-template-components"];
 
 // ── the JS side as the subsystem's collaborators ────────────────────────────
 
@@ -688,9 +730,19 @@ impl WasmEngine {
     ///   `Uint8Array` passed as is. Omitted = `{}`.
     /// - `actions`: an action-list override; omitted = the module's own
     ///   `actions` export.
+    /// - `state`: the state the module already has (a JSON object) — a
+    ///   session being resumed. Omitted (`undefined` / `null`) = a new
+    ///   module, whose state is what its `init` returns. When given, `init`
+    ///   is **not** called and `config` is not used: the scope is seeded
+    ///   with `state` as is, and the module sees it on its next call
+    ///   (`on_activated` when the scope is activated, as for any module).
+    ///   Anything but a plain JSON object is refused with `invalidState`
+    ///   (`stage: "resume"`) before the host is asked for anything.
+    ///   Engines that have this argument list `"resume-state"` in
+    ///   `hostedFeatures()`; older ones ignore it and run `init`.
     ///
-    /// Runs `register` → `instantiate` → `init` → `actions` in the host and
-    /// seeds the scope's state from what `init` returned. Returns
+    /// Runs `register` → `instantiate` → `init` (unless `state` is given) →
+    /// `actions` in the host and seeds the scope's state. Returns
     /// `{ scope, component, instanceId, actions, wildcard }`. On any failure
     /// nothing stays wired and the instance is destroyed again.
     #[wasm_bindgen(js_name = registerHostedModule)]
@@ -701,6 +753,7 @@ impl WasmEngine {
         manifest: JsValue,
         config: JsValue,
         actions: JsValue,
+        state: JsValue,
     ) -> Result<JsValue, JsValue> {
         let scope_name = ScopeName::parse(scope)
             .map_err(|e| Thrown::new("invalidName", e.to_string()).scope(scope))?;
@@ -735,6 +788,7 @@ impl WasmEngine {
         }
         let config = config_bytes(config)?;
         let forced_actions = actions_arg(actions)?;
+        let resumed = resume_state_arg(scope, state)?;
         let grants = ModuleGrants::from(&manifest);
 
         let host = self
@@ -749,22 +803,31 @@ impl WasmEngine {
 
         // From here on a failure must not leak the instance.
         let wired = (|| {
-            let host = self
-                .hosted
-                .host_mut()
-                .ok_or_else(|| Thrown::new("noModuleHost", "no module host installed"))?;
-            let state = host
-                .init(id, &config)
-                .map_err(|error| Thrown::host(scope, "init", &error))?;
-            let state: serde_json::Value = serde_json::from_slice(&state).map_err(|e| {
-                let mut thrown = Thrown::new(
-                    "invalidState",
-                    format!("[{scope}] the module's init returned state that is not JSON: {e}"),
-                )
-                .scope(scope);
-                thrown.stage = Some("init");
-                thrown
-            })?;
+            let state = match resumed {
+                // A resumed module already has its state: `init` would
+                // replace it (and redo whatever `init` does once).
+                Some(state) => state,
+                None => {
+                    let host = self
+                        .hosted
+                        .host_mut()
+                        .ok_or_else(|| Thrown::new("noModuleHost", "no module host installed"))?;
+                    let state = host
+                        .init(id, &config)
+                        .map_err(|error| Thrown::host(scope, "init", &error))?;
+                    serde_json::from_slice(&state).map_err(|e| {
+                        let mut thrown = Thrown::new(
+                            "invalidState",
+                            format!(
+                                "[{scope}] the module's init returned state that is not JSON: {e}"
+                            ),
+                        )
+                        .scope(scope);
+                        thrown.stage = Some("init");
+                        thrown
+                    })?
+                }
+            };
             let actions = self.hosted_actions(scope, id, forced_actions)?;
             self.with_hosted(|hosted, ctx| hosted.register(ctx, scope, id, actions, grants, state))
                 .map_err(|error| Self::wiring_error(scope, error))
@@ -1055,7 +1118,6 @@ impl WasmEngine {
     pub fn set_module_http_in_flight_limit(&mut self, limit: u32) {
         self.hosted.set_http_in_flight_limit(limit as usize);
     }
-
 
     /// Install (or, with `null` / `undefined`, remove) the handler for the
     /// effects a hosted reducer returns that only the embedder can perform.

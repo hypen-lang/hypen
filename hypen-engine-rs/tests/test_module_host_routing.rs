@@ -289,3 +289,136 @@ fn rewiring_a_scope_drops_the_actions_it_no_longer_exports() {
     engine.dispatch_action(envelope(&node_a, "bump")).unwrap();
     assert_eq!(*calls.lock().unwrap(), vec![(0, "bump".to_string())]);
 }
+
+/// A host that records every call it gets, to pin what resuming a module
+/// does and does not ask of it.
+struct ResumeHost {
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl ModuleHost for ResumeHost {
+    fn register(&mut self, _: &str, _: &[u8], _: ModuleManifest) -> Result<(), HostError> {
+        self.log.lock().unwrap().push("register".into());
+        Ok(())
+    }
+    fn instantiate(&mut self, _: &str) -> Result<ModuleInstanceId, HostError> {
+        self.log.lock().unwrap().push("instantiate".into());
+        Ok(ModuleInstanceId(7))
+    }
+    fn destroy(&mut self, _: ModuleInstanceId) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn init(&mut self, _: ModuleInstanceId, _: &[u8]) -> Result<Vec<u8>, HostError> {
+        self.log.lock().unwrap().push("init".into());
+        Ok(b"{\"count\":0,\"seen\":[]}".to_vec())
+    }
+    fn dispatch(
+        &mut self,
+        _: ModuleInstanceId,
+        state: &[u8],
+        action: HostAction,
+        _: &[SiblingState],
+    ) -> Result<ReducerOutput, HostError> {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("dispatch:{}", action.name));
+        let mut state: serde_json::Value = serde_json::from_slice(state).unwrap();
+        state["count"] = json!(state["count"].as_i64().unwrap() + 1);
+        Ok(ReducerOutput {
+            state: Some(serde_json::to_vec(&state).unwrap()),
+            ..Default::default()
+        })
+    }
+    fn on_activated(
+        &mut self,
+        _: ModuleInstanceId,
+        state: &[u8],
+        _: &[SiblingState],
+    ) -> Result<ReducerOutput, HostError> {
+        let mut state: serde_json::Value = serde_json::from_slice(state).unwrap();
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("on_activated:{}", state["count"]));
+        state["seen"].as_array_mut().unwrap().push(json!("activated"));
+        Ok(ReducerOutput {
+            state: Some(serde_json::to_vec(&state).unwrap()),
+            ..Default::default()
+        })
+    }
+    fn on_deactivated(&mut self, _: ModuleInstanceId, _: &[u8]) -> Result<ReducerOutput, HostError> {
+        Ok(ReducerOutput::default())
+    }
+    fn on_destroyed(&mut self, _: ModuleInstanceId, _: &[u8]) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn actions(&mut self, _: ModuleInstanceId) -> Result<Vec<String>, HostError> {
+        Ok(vec!["increment".into()])
+    }
+}
+
+/// Session resume: a module is wired with the state it already had instead
+/// of the state its `init` would produce. `register_module_instance` never
+/// calls the host, so `init` does not run; the lifecycle goes on as for any
+/// module (`on_activated` on activation, with the resumed state).
+#[test]
+fn a_module_registered_with_existing_state_is_not_initialised_again() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = Engine::new();
+    engine.set_module_host(Box::new(ResumeHost {
+        log: Arc::clone(&log),
+    }));
+    let host = engine.module_host_mut().unwrap();
+    host.register("cart", &[], ModuleManifest::default()).unwrap();
+    let id = host.instantiate("cart").unwrap();
+
+    engine
+        .register_module_instance(
+            "cart",
+            id,
+            vec!["increment".to_string()],
+            ModuleGrants::none(),
+            json!({ "count": 41, "seen": [] }),
+        )
+        .unwrap();
+    assert_eq!(count(&engine, "cart"), 41);
+    assert_eq!(*log.lock().unwrap(), ["register", "instantiate"]);
+
+    engine.activate_module("cart").unwrap();
+    engine
+        .dispatch_module_action("cart", "increment", json!(null))
+        .unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["register", "instantiate", "on_activated:41", "dispatch:increment"],
+        "init must not run for a resumed module"
+    );
+    assert_eq!(
+        engine.get_module_state("cart").unwrap(),
+        &json!({ "count": 42, "seen": ["activated"] })
+    );
+}
+
+#[test]
+fn resuming_with_state_that_is_not_an_object_wires_nothing() {
+    let mut engine = Engine::new();
+    engine.set_module_host(Box::new(ResumeHost {
+        log: Arc::new(Mutex::new(Vec::new())),
+    }));
+    for bad in [json!(null), json!([1, 2]), json!("state"), json!(3)] {
+        let err = engine
+            .register_module_instance(
+                "cart",
+                ModuleInstanceId(7),
+                vec!["increment".to_string()],
+                ModuleGrants::none(),
+                bad.clone(),
+            )
+            .unwrap_err();
+        assert!(matches!(err, EngineError::StateError(_)), "{bad}: {err}");
+        assert!(engine.module_instance_id("cart").is_none(), "{bad}");
+        assert!(engine.get_module_state("cart").is_none(), "{bad}");
+        assert!(engine.hosted_modules().is_empty(), "{bad}");
+    }
+}

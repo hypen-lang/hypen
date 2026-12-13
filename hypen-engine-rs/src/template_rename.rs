@@ -11,7 +11,7 @@
 //! strings, comments, `@{state.x}` bindings, `@actions.y`, argument values,
 //! whitespace — is copied through untouched.
 
-use hypen_parser::{ApplicatorSpecification, ComponentSpecification};
+use hypen_parser::{ApplicatorSpecification, ComponentSpecification, DeclarationType};
 use std::fmt;
 use std::ops::Range;
 
@@ -183,6 +183,35 @@ pub fn rename_template_components(
     Ok(out)
 }
 
+/// The components `source` refers to: the name of every component in tag
+/// position, in document order, each name once (its first occurrence).
+///
+/// A template's own `module X` / `component X` declaration is what the
+/// template *is*, not a reference, and is left out (a use of `X` inside it is
+/// a reference like any other). A template with no declaration keyword has a
+/// use at its root (`Card { … }`), which is listed. Primitives and control
+/// flow (`Column`, `ForEach`, `Route`, …) are tags like any other: the
+/// parser cannot tell them from application components, the caller can.
+/// Components used in an applicator's block are included; names inside
+/// strings, comments, bindings and argument values never are, for the reason
+/// [`rename_template_components`] never rewrites them — only the parser's
+/// tag names are read.
+///
+/// The names are exactly the ones `rename_template_components` matches its
+/// `from` entries against.
+pub fn list_template_components(source: &str) -> Result<Vec<String>, RenameError> {
+    let tree = parse(source).map_err(RenameError::Parse)?;
+    let mut all = Vec::new();
+    names(&tree, &mut all);
+    let declared = !matches!(tree.declaration_type, DeclarationType::Component);
+    let mut seen = std::collections::HashSet::new();
+    Ok(all
+        .into_iter()
+        .skip(usize::from(declared))
+        .filter(|name| seen.insert(name.clone()))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,5 +327,69 @@ module Acme__Cart {
         );
         // The same rename twice is fine.
         assert_eq!(rename("A {}", &[("A", "B"), ("A", "B")]).unwrap(), "B {}");
+    }
+    #[test]
+    fn listing_gives_tag_names_in_document_order_once_each() {
+        let source = r#"// Ghost {} is only a comment
+module Cart {
+    Column {
+        /* Phantom { } */
+        Text("Fake {} @{state.Nope} 'Other()'")
+        CartRow(title: "Title()", onTap: @actions.Remove)
+        If(condition: "@{state.open}") { Badge {} }
+        ForEach(items: @state.rows, key: "id") { CartRow {} }
+        Cart {}
+        Text(text: Label)
+    }
+        .overlay { Tooltip("x") }
+}"#;
+        assert_eq!(
+            list_template_components(source).unwrap(),
+            ["Column", "Text", "CartRow", "If", "Badge", "ForEach", "Cart", "Tooltip"]
+        );
+    }
+
+    #[test]
+    fn listing_leaves_out_a_declaration_but_not_a_root_use() {
+        assert_eq!(
+            list_template_components("component Card { Row {} }").unwrap(),
+            ["Row"]
+        );
+        assert_eq!(
+            list_template_components("module Card { Row {} }").unwrap(),
+            ["Row"]
+        );
+        assert_eq!(
+            list_template_components("Card { Row {} Card {} }").unwrap(),
+            ["Card", "Row"]
+        );
+        assert_eq!(
+            list_template_components("module Empty {}").unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn listing_names_are_the_ones_a_rename_matches() {
+        let source = "module Shell { Column { A {} B() A {} } }";
+        let listed = list_template_components(source).unwrap();
+        assert_eq!(listed, ["Column", "A", "B"]);
+        let renames: Vec<(String, String)> = listed
+            .iter()
+            .map(|name| (name.clone(), format!("Ns__{name}")))
+            .collect();
+        let out = rename_template_components(source, &renames).unwrap();
+        assert_eq!(
+            list_template_components(&out).unwrap(),
+            ["Ns__Column", "Ns__A", "Ns__B"]
+        );
+    }
+
+    #[test]
+    fn listing_refuses_a_template_that_does_not_parse() {
+        assert!(matches!(
+            list_template_components("Column { "),
+            Err(RenameError::Parse(_))
+        ));
     }
 }

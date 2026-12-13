@@ -1380,6 +1380,19 @@ pub fn rename_template_components(source: &str, renames_json: &str) -> Result<St
     })
 }
 
+/// The components a template refers to: the name of every component tag, in
+/// document order, each once. The template's own `module` / `component`
+/// declaration is not a reference and is left out; names inside strings,
+/// comments, bindings and argument values are never listed. See
+/// [`crate::template_rename::list_template_components`].
+///
+/// Throws `{ type: "parseError" }` when the template does not parse.
+#[wasm_bindgen(js_name = listTemplateComponents)]
+pub fn list_template_components(source: &str) -> Result<Vec<String>, JsValue> {
+    crate::template_rename::list_template_components(source)
+        .map_err(|e| structured_error("parseError", &e.to_string()))
+}
+
 #[wasm_bindgen(start)]
 pub fn main() {}
 
