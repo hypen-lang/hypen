@@ -339,12 +339,30 @@ read the module's state and subscribe to it.
 | `wasmModule(options)` | **One component by hand.** Validates the name, that the file exists and is a Component, the template and the grants; throws `HostedModuleSetupError` |
 | `wasmModule({ from, name?, grants })`, `wasmModuleFromManifest(from, grants?, { name? })` | One module of a package (shorthands over the above; names are not namespaced) |
 | `loadWasmModules(dirOrAppJson, { only?, config? })` | Your own `hypen build --target wasm` output read through its `app.json`, with the grants that file records (your `hypen.json`). Returns `{ entry, dir, modules, templates }`. For a package from someone else use `loadWasmPackage()` |
+| `loadHostedManifest(path?)` | **In a server script run by `hypen dev`**: what the CLI resolved from `hypen.json` (`HYPEN_HOSTED_MANIFEST`). Returns `{ modules, components }`; both empty when the variable is not set |
+| `listTemplateComponents(source)` | The component tags a `.hypen` template uses, by the engine's parser (throws `ENGINE_UNSUPPORTED` on an engine build without the helper) |
 | `server.wasmModules(...definitions)` | Register hosted modules |
 | `server.components({ Name: template })` | Register template-only components (a package's `components`) |
 | `server.hostedModules({ storage, storageDir, quotas, onError, onModuleOutput, maxPendingDelays, fetch, onHttpRequest, privateNetwork, maxConcurrentHttpRequests })` | Storage owners, quotas, the failure hook, what modules print, and how modules' HTTP requests are sent and policed |
 | `HOSTED_FEATURES` | The hosted-module feature ids this version understands (`"packages"`, `"aliases"`, `"deferred-http"`, `"resume-state"`, …), for tooling that may be newer than the installed server |
 | `server.reloadWasmModule(definition, { reconnect? })` | Hot reload: swap a new build into every live session, keeping state when the new component accepts it. Returns `{ module, sessions, reloaded, stateReset, kept, failed }` |
 | `server.hostedModuleNames` | Names of the app's hosted modules |
+
+**Server scripts under `hypen dev`.** When `hypen.json` names a script as
+its `entry`, the script builds the server, so `hypen dev` cannot register the
+modules `hypen.json` declares itself. It resolves them (packages verified and
+namespaced, source packages built, grants applied) and passes the result to
+the script, which loads it in one line:
+
+```typescript
+import { RemoteServer, loadHostedManifest } from "@hypen-space/server";
+
+const hosted = loadHostedManifest();   // reads HYPEN_HOSTED_MANIFEST; empty outside `hypen dev`
+server.wasmModules(hosted.modules).components(hosted.components);
+```
+
+Outside `hypen dev` the variable is not set: point it at a manifest you ship,
+or call `loadWasmPackage()` there.
 
 **How it runs.** `prepare()` / `listen()` transpiles and compiles each
 component once. Every session then gets its own module host with its own

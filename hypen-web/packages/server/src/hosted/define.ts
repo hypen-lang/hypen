@@ -143,6 +143,11 @@ const WASM_MODULE_OPTIONS: readonly string[] = [
  * - `"module-output"`: `hostedModules({ onModuleOutput })`
  * - `"resume-state"`: a hosted module's state survives a session resume and a dev reload
  * - `"builtin-name-check"`: a hosted module named like a built-in element is refused
+ * - `"hosted-manifest"`: `loadHostedManifest()` (`HYPEN_HOSTED_MANIFEST`)
+ * - `"list-template-components"`: `listTemplateComponents()` is exported (it still needs
+ *   an engine build that has the helper, and throws `ENGINE_UNSUPPORTED` otherwise)
+ * - `"client-state-updates"`: `RemoteServer.allowClientStateUpdates()` — a client's
+ *   `updateState` is refused without it
  *
  * An id is never removed or redefined; new capabilities add new ids.
  */
@@ -155,6 +160,9 @@ export const HOSTED_FEATURES: readonly string[] = Object.freeze([
   "module-output",
   "resume-state",
   "builtin-name-check",
+  "hosted-manifest",
+  "list-template-components",
+  "client-state-updates",
 ]);
 
 /**
@@ -907,6 +915,83 @@ export function wasmModuleFromManifest(
   options: { name?: string; baseDir?: string; config?: unknown } = {}
 ): HostedModuleDefinition {
   return wasmModule({ from, grants, ...options });
+}
+
+/** What {@link loadHostedManifest} read. */
+export interface LoadedHostedManifest {
+  /** One definition per entry of the manifest's `modules`. */
+  modules: HostedModuleDefinition[];
+  /** Template-only components, for `RemoteServer.components()`. */
+  components: Array<{ name: string; template: string }>;
+}
+
+/** The environment variable `hypen dev` hands a server script the manifest's path in. */
+export const HOSTED_MANIFEST_ENV = "HYPEN_HOSTED_MANIFEST";
+
+/**
+ * The hosted modules `hypen dev` resolved from `hypen.json` for a
+ * server-entry project (packages verified and namespaced, source packages
+ * built, grants applied), for the script that builds the server:
+ *
+ * ```ts
+ * const hosted = loadHostedManifest();
+ * server.wasmModules(hosted.modules).components(hosted.components);
+ * ```
+ *
+ * `path` defaults to the `HYPEN_HOSTED_MANIFEST` environment variable; with
+ * neither there is nothing to load and both lists are empty (the script
+ * runs outside `hypen dev`). The file is JSON,
+ * `{ "hypenHosted": 1, "modules": [...], "components": [...] }`, each
+ * `modules` entry the options of {@link wasmModule}.
+ *
+ * @throws {HostedModuleSetupError} `MANIFEST_INVALID` for a file that cannot
+ *   be read, is not JSON or is not a format-1 manifest, and everything
+ *   `wasmModule()` throws for an entry.
+ */
+export function loadHostedManifest(path?: string): LoadedHostedManifest {
+  const file = path ?? process.env[HOSTED_MANIFEST_ENV];
+  if (file === undefined || file === "") return { modules: [], components: [] };
+  const manifestPath = resolve(file);
+  const invalid = (message: string, hint: string, cause?: unknown): HostedModuleSetupError =>
+    new HostedModuleSetupError(message, { code: "MANIFEST_INVALID", file: manifestPath, hint, cause });
+  const rerun = "it is written by `hypen dev`: run it again";
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (cause) {
+    throw invalid(
+      `The hosted-module manifest ${manifestPath} could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+      path === undefined ? `${HOSTED_MANIFEST_ENV} points at it; ${rerun}, or unset the variable` : rerun,
+      cause
+    );
+  }
+  const manifest = raw as { hypenHosted?: unknown; modules?: unknown; components?: unknown } | null;
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest) || manifest.hypenHosted !== 1) {
+    const format = (manifest as { hypenHosted?: unknown } | null)?.hypenHosted;
+    throw invalid(
+      `${manifestPath} is not a format-1 hosted-module manifest ("hypenHosted" is ${JSON.stringify(format)}).`,
+      typeof format === "number" && format > 1
+        ? "it was written by a newer @hypen-space/cli: update @hypen-space/server to match"
+        : rerun
+    );
+  }
+  if (!Array.isArray(manifest.modules ?? []) || !Array.isArray(manifest.components ?? [])) {
+    throw invalid(`${manifestPath}: "modules" and "components" must be arrays.`, rerun);
+  }
+  const modules = ((manifest.modules ?? []) as unknown[]).map((entry, index) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw invalid(`${manifestPath}: modules[${index}] must be an object (the options of wasmModule()).`, rerun);
+    }
+    return wasmModule(entry as WasmModuleOptions);
+  });
+  const components = ((manifest.components ?? []) as unknown[]).map((entry, index) => {
+    const component = entry as { name?: unknown; template?: unknown } | null;
+    if (component === null || typeof component.name !== "string" || typeof component.template !== "string") {
+      throw invalid(`${manifestPath}: components[${index}] must be { "name", "template" }.`, rerun);
+    }
+    return { name: component.name, template: component.template };
+  });
+  return { modules, components };
 }
 
 /** The stateful entry of an `app.json` (see `hypen build --target wasm`). */

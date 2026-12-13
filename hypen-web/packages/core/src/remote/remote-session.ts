@@ -1267,6 +1267,11 @@ export class RemoteSession {
     this.transport.close(1012, "Hot reload");
   }
 
+  /** The server is stopping: close the transport ("going away"). */
+  disconnectForShutdown(): void {
+    this.transport.close(1001, "Server stopped");
+  }
+
   /**
    * Notify the client their session is gone and close the transport.
    */

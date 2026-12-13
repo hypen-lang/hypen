@@ -12,6 +12,8 @@ export {
   loadWasmPackage,
   classifyWasm,
   builtInElementNamed,
+  loadHostedManifest,
+  HOSTED_MANIFEST_ENV,
   HOSTED_FEATURES,
 } from "./define.js";
 export {
@@ -30,7 +32,7 @@ export {
   installedNameOf,
   packageNameOf,
 } from "./module-package.js";
-export { renameTemplateComponents } from "./template-rename.js";
+export { renameTemplateComponents, listTemplateComponents } from "./template-rename.js";
 export type {
   Capability,
   ModuleGrant,
@@ -44,6 +46,7 @@ export type {
   PackageNamingOptions,
 } from "./module-package.js";
 export type {
+  LoadedHostedManifest,
   LoadWasmPackageOptions,
   LoadedWasmPackage,
   WasmModuleOptions,

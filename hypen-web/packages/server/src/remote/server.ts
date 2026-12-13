@@ -210,6 +210,8 @@ export class RemoteServer {
   private _discoveredComponents: Map<string, { template: string; module?: HypenModuleDefinition<any> }> = new Map();
   private _extraComponents: Map<string, string> = new Map();
   private _installedExtras: Map<string, { template: string }> = new Map();
+  /** Hosted definitions this server put in the app's module registry, by registry key. */
+  private _installedHosted: Map<string, HypenModuleDefinition<any>> = new Map();
   private _config: RemoteServerConfig = {};
   private _sessionConfig: SessionConfig = {};
   private _onConnectionCallbacks: Array<(client: RemoteClient) => void> = [];
@@ -1257,13 +1259,35 @@ export class RemoteServer {
   }
 
   /**
-   * Stop the server
+   * Stop the server: close the WebSocket connections it accepted (clients
+   * are sent a "going away" close and their sessions are torn down), stop
+   * listening, and take the hosted definitions this server registered back
+   * out of the app's module registry. Idempotent; `prepare()` / `listen()`
+   * start it again.
+   *
+   * A session made with `createSession(transport)` runs on a transport its
+   * creator owns and is left to it: close that transport and `destroy()`
+   * the session before stopping.
    */
   stop(): void {
+    // Sessions first, while the session manager they suspend into is alive.
+    const sessions = [...new Set(this._wsToSession.values())];
+    const teardown = sessions.map((session) => {
+      try {
+        session.disconnectForShutdown();
+      } catch (err) {
+        log.error(`Failed to close client ${session.id}:`, err);
+      }
+      return session.destroy().catch((err) => log.error("Error tearing down session:", err));
+    });
+    this._wsToSession.clear();
     if (this.server) {
-      this.server.stop();
+      // `true`: also close connections still open (a socket whose close
+      // handshake has not finished).
+      this.server.stop(true);
       this.server = null;
     }
+    this.uninstallHostedDefinitions();
     if (this._agent) {
       // Fire-and-forget: `stop()` is synchronous by contract, and every agent
       // session teardown is local bookkeeping plus the module's own destroy.
@@ -1276,11 +1300,18 @@ export class RemoteServer {
         ? new AgentSurface(this, this._agentOptions)
         : null;
     }
-    if (this._sessionManager) {
-      this._sessionManager.destroy();
-      this._sessionManager = null;
-    }
     this._prepared = false;
+    const manager = this._sessionManager;
+    if (!manager) return;
+    const release = () => {
+      manager.destroy();
+      // Not when the server was started again meanwhile (a new manager).
+      if (this._sessionManager === manager) this._sessionManager = null;
+    };
+    if (teardown.length === 0) release();
+    // A session's teardown is async (`onDisconnect`, hosted `on_destroyed`)
+    // and suspends into the manager: release it once they are done.
+    else void Promise.allSettled(teardown).then(release);
   }
 
   /**
@@ -1416,7 +1447,21 @@ export class RemoteServer {
         this._discoveredComponents.set(name, { template: resolved.template ?? component.template, module: resolved });
       }
       registry.set(definition.name, resolved);
+      this._installedHosted.set(definition.name, resolved);
     }
+  }
+
+  /**
+   * Take this server's hosted definitions back out of the app's module
+   * registry (which may be the process-wide `app`): an entry is removed
+   * only while it is still the object this server put there.
+   */
+  private uninstallHostedDefinitions(): void {
+    const registry = registryOf(this._app);
+    for (const [name, definition] of this._installedHosted) {
+      if (registry?.get(name) === definition) registry.delete(name);
+    }
+    this._installedHosted.clear();
   }
 
   /**

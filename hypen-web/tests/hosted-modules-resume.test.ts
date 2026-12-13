@@ -138,6 +138,9 @@ describe.skipIf(skip || !resumeSupported)("resume with the engine's resume-state
     await first.click(first.button("Seeded +1"), "increment");
     const sessionId = first.session.sessionId!;
     await server.reload();
+    // The reload closed the transport (1012); a real socket's close event
+    // then tears the session down, which the in-memory transport leaves to us.
+    await first.close();
     const resumed = await connect(server, { sessionId });
     cleanups.push(() => resumed.close());
     expect(resumed.state("seeded")).toEqual({ count: 8 });
