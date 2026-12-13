@@ -3468,6 +3468,16 @@ impl LayoutPass {
             .find(|it| it.hit_contains(x, y) && !excluded(&it.node_id))
     }
 
+    /// Topmost painted item under the point whose node satisfies `pred` —
+    /// any item kind, not only actionables. Used for window regions
+    /// (`.windowDrag(true)`), which are ordinary containers.
+    pub fn hit_where(&self, x: f32, y: f32, pred: &dyn Fn(&str) -> bool) -> Option<&LayoutItem> {
+        self.items
+            .iter()
+            .rev()
+            .find(|it| it.hit_contains(x, y) && pred(&it.node_id))
+    }
+
     /// Topmost element with an `onHover` applicator under the cursor.
     /// Parallel pipeline to `hit()` because hover-trackable subjects
     /// aren't gated to actionable types (a plain Row / Container can

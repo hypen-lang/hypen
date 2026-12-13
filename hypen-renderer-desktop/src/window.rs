@@ -572,6 +572,10 @@ pub struct App {
     /// macOS: merge the title bar into the content (Safari-style). Set
     /// via [`App::set_unified_titlebar`]; applied once on window create.
     unified_titlebar: bool,
+    /// The app draws its own window chrome (see [`App::set_chromeless`]).
+    chromeless: bool,
+    /// A custom close button was pressed: exit on the next loop turn.
+    exit_requested: bool,
     /// Window / taskbar icon, set via [`App::set_window_icon`] and
     /// applied once on window create. Shows in the title bar + taskbar
     /// on Windows and in X11 window switchers on Linux; macOS ignores
@@ -723,6 +727,8 @@ impl App {
             surface_recovery: SurfaceRecovery::default(),
             shortcuts: Vec::new(),
             unified_titlebar: false,
+            chromeless: false,
+            exit_requested: false,
             window_icon: None,
             #[cfg(feature = "dev-overlay")]
             dev_overlay: crate::dev_overlay::DevOverlay::new(),
@@ -1249,6 +1255,78 @@ impl App {
     /// per-edge embedder overrides still winning. On Windows / Linux
     /// native decorations stay outside the client area and the platform
     /// insets stay zero.
+    /// The app draws its own window chrome: no title bar or system buttons
+    /// (macOS keeps the rounded, shadowed window with its content running
+    /// to the top; elsewhere the window is undecorated and resizes from its
+    /// edges). The interface then supplies:
+    ///
+    /// - a drag region: any painted container with `.windowDrag(true)` —
+    ///   pressing it (not a control inside it) moves the window;
+    /// - its own buttons: `.onClick(@actions.windowClose)`,
+    ///   `@actions.windowMinimize`, `@actions.windowMaximize`, performed
+    ///   here and never dispatched.
+    pub fn set_chromeless(&mut self, on: bool) {
+        self.chromeless = on;
+    }
+
+    /// True when the point is inside a `.windowDrag(true)` region.
+    pub(crate) fn in_window_drag_region(&self, x: f32, y: f32) -> bool {
+        let Some(layout) = self.layout.as_ref() else {
+            return false;
+        };
+        let marked = |id: &str| {
+            self.tree.get(id).is_some_and(|node| {
+                ["windowDrag", "windowDrag.0"].iter().any(|key| {
+                    node.props.get(*key).is_some_and(|v| {
+                        v.as_bool().unwrap_or(false) || v.as_str() == Some("true")
+                    })
+                })
+            })
+        };
+        layout.hit_where(x, y, &marked).is_some()
+    }
+
+    /// Perform a window-control action named by a custom button. Returns
+    /// false for any other action (which is then dispatched as usual).
+    pub(crate) fn perform_window_action(&mut self, action: &str) -> bool {
+        let Some(window) = self.window.as_ref() else {
+            return false;
+        };
+        match action {
+            "windowClose" => self.exit_requested = true,
+            "windowMinimize" => window.set_minimized(true),
+            "windowMaximize" => window.set_maximized(!window.is_maximized()),
+            _ => return false,
+        }
+        window.request_redraw();
+        true
+    }
+
+    /// The edge or corner of an undecorated window under the point, for
+    /// resizing it by dragging (the system frame that would do this is gone).
+    fn resize_edge_at(&self, x: f32, y: f32) -> Option<winit::window::ResizeDirection> {
+        use winit::window::ResizeDirection as D;
+        const BAND: f32 = 6.0;
+        let window = self.window.as_ref()?;
+        if window.is_maximized() {
+            return None;
+        }
+        let size = window.inner_size();
+        let (w, h) = (size.width as f32, size.height as f32);
+        let (left, right, top, bottom) = (x < BAND, x > w - BAND, y < BAND, y > h - BAND);
+        match (left, right, top, bottom) {
+            (true, _, true, _) => Some(D::NorthWest),
+            (_, true, true, _) => Some(D::NorthEast),
+            (true, _, _, true) => Some(D::SouthWest),
+            (_, true, _, true) => Some(D::SouthEast),
+            (true, ..) => Some(D::West),
+            (_, true, ..) => Some(D::East),
+            (_, _, true, _) => Some(D::North),
+            (_, _, _, true) => Some(D::South),
+            _ => None,
+        }
+    }
+
     pub fn set_unified_titlebar(&mut self, on: bool) {
         self.unified_titlebar = on;
         let platform =
@@ -3001,6 +3079,10 @@ impl ApplicationHandler<AppEvent> for App {
             ))
             .with_window_icon(self.window_icon.clone())
             .with_visible(false);
+        // Chromeless: off macOS the system frame goes entirely (macOS keeps
+        // its window and hides the title bar and buttons below).
+        #[cfg(not(target_os = "macos"))]
+        let attrs = attrs.with_decorations(!self.chromeless);
         let window = Arc::new(
             event_loop
                 .create_window(attrs)
@@ -3008,8 +3090,12 @@ impl ApplicationHandler<AppEvent> for App {
         );
 
         #[cfg(target_os = "macos")]
-        if self.unified_titlebar {
+        if self.unified_titlebar || self.chromeless {
             crate::macos::configure_unified_titlebar(&window);
+        }
+        #[cfg(target_os = "macos")]
+        if self.chromeless {
+            crate::macos::hide_window_buttons(&window);
         }
 
         let adapter = AkAdapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
@@ -3389,6 +3475,28 @@ impl ApplicationHandler<AppEvent> for App {
                 let (cx, cy) = (self.cursor.x as f32, self.cursor.y as f32);
                 let action_target = self.hit_actionable(cx, cy);
                 let focus_target = self.hit_focusable(cx, cy);
+                // Chromeless windows: the edges resize (the system frame is
+                // gone off macOS), and a press on a `.windowDrag(true)` region
+                // that is not on a control moves the window. Both hand the
+                // gesture to the window manager, so nothing else runs.
+                if self.chromeless {
+                    #[cfg(not(target_os = "macos"))]
+                    if let Some(direction) = self.resize_edge_at(cx, cy) {
+                        if let Some(w) = self.window.as_ref() {
+                            let _ = w.drag_resize_window(direction);
+                        }
+                        return;
+                    }
+                    if action_target.is_none()
+                        && focus_target.is_none()
+                        && self.in_window_drag_region(cx, cy)
+                    {
+                        if let Some(w) = self.window.as_ref() {
+                            let _ = w.drag_window();
+                        }
+                        return;
+                    }
+                }
                 // Debug-level so a headless/remote session can verify input
                 // routing (press coords + resolved target) without a rebuild.
                 log::debug!(
@@ -3885,6 +3993,12 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A custom close button (`@actions.windowClose`) asked to quit.
+        if self.exit_requested {
+            event_loop.exit();
+            return;
+        }
+
         // A chart long press can mature while the loop is otherwise idle.
         self.check_chart_long_press();
 

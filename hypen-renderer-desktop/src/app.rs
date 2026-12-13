@@ -27,6 +27,7 @@ pub struct DesktopApp {
     module: Option<Arc<dyn HypenModule>>,
     shortcuts: Vec<crate::window::ShortcutBinding>,
     unified_titlebar: bool,
+    chromeless: bool,
     reduced_motion: Option<bool>,
     window_icon: Option<winit::window::Icon>,
     fonts: Vec<Vec<u8>>,
@@ -45,6 +46,7 @@ impl DesktopApp {
             module: None,
             shortcuts: Vec::new(),
             unified_titlebar: false,
+            chromeless: false,
             reduced_motion: None,
             window_icon: None,
             fonts: Vec::new(),
@@ -153,6 +155,18 @@ impl DesktopApp {
     /// content inside a `SafeArea { ... }` gets that for free: the
     /// controls bar becomes the window's platform safe-area top inset
     /// (see [`Self::safe_area_insets`]). No-op on other platforms.
+    /// The app draws its own window chrome: no title bar and no system
+    /// close / minimise / zoom buttons, on any platform. The interface
+    /// marks a drag region with `.windowDrag(true)` and wires its own
+    /// buttons to `@actions.windowClose` / `windowMinimize` /
+    /// `windowMaximize`, which the renderer performs itself. On macOS the
+    /// window keeps its rounded corners, shadow and edge resizing; elsewhere
+    /// it is undecorated and resizes from a 6px band at its edges.
+    pub fn chromeless(mut self, on: bool) -> Self {
+        self.chromeless = on;
+        self
+    }
+
     pub fn unified_titlebar(mut self, on: bool) -> Self {
         self.unified_titlebar = on;
         self
@@ -385,6 +399,7 @@ impl DesktopApp {
         );
         app.set_shortcuts(self.shortcuts.clone());
         app.set_unified_titlebar(self.unified_titlebar);
+        app.set_chromeless(self.chromeless);
         app.set_window_icon(self.window_icon.clone());
         app.set_fonts(self.fonts, self.default_font.as_deref());
         app.set_safe_area_insets(self.safe_area_insets);

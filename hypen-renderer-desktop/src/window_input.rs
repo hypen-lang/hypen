@@ -896,6 +896,15 @@ impl App {
             }
         }
         if let Some((node_id, action, payload)) = resolved {
+            // A chromeless app's own window buttons act on the window here
+            // and are never dispatched to the module.
+            if self.chromeless {
+                if let Some(name) = action.as_deref() {
+                    if self.perform_window_action(name) {
+                        return;
+                    }
+                }
+            }
             // Renderer-local intent first: fullscreen is performed HERE,
             // with no dispatch and no module round trip. It is
             // presentation only, so it also stands in for the built-in

@@ -158,3 +158,35 @@ pub fn configure_unified_titlebar(window: &Window) {
         let _: () = msg_send![ns_window, setStyleMask: mask | FULL_SIZE_CONTENT_VIEW];
     }
 }
+
+/// Hide the close / minimise / zoom buttons, for an app that draws its own
+/// window controls (see `DesktopApp::chromeless`). The window stays a
+/// titled, resizable NSWindow — rounded corners, shadow and edge resizing
+/// are kept — it just shows no buttons of its own.
+pub fn hide_window_buttons(window: &Window) {
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+        return;
+    };
+    let ns_view: *mut AnyObject = h.ns_view.as_ptr().cast();
+    if ns_view.is_null() {
+        return;
+    }
+    // Safety: as in `configure_unified_titlebar`; `standardWindowButton:`
+    // and `setHidden:` are public NSWindow / NSView API.
+    unsafe {
+        let ns_window: *mut AnyObject = msg_send![ns_view, window];
+        if ns_window.is_null() {
+            return;
+        }
+        // NSWindowCloseButton = 0, NSWindowMiniaturizeButton = 1, NSWindowZoomButton = 2.
+        for kind in 0usize..3 {
+            let button: *mut AnyObject = msg_send![ns_window, standardWindowButton: kind];
+            if !button.is_null() {
+                let _: () = msg_send![button, setHidden: true];
+            }
+        }
+    }
+}
