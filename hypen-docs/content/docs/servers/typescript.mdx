@@ -467,12 +467,13 @@ const server = await new RemoteServer()
 | `.exposeStats(enabled?)` | Who may read `/__hypen__/stats` (see [Health & Stats](#health--stats)). |
 | `.syncActions()` | Replay every client's actions on every other client's session. |
 | `.allowUnboundClientActions(names)` | Bare action names clients may send with no node behind them (see [Client actions](#client-actions)). |
+| `.allowClientStateUpdates(allow?)` | Apply clients' `updateState` messages (default: refused). For development tools only — see [Client state writes](#client-state-writes). |
 | `.wasmModules(...defs)` | Register [hosted WASM modules](#hosted-wasm-modules) (`wasmModule()`, `loadWasmModules()`, `loadWasmPackage().modules`). |
-| `.hostedModules(options)` | Storage owner, HTTP policy and error reporting for hosted modules. |
+| `.hostedModules(options)` | Storage owner, HTTP policy, error reporting (`onError`) and module output (`onModuleOutput`) for hosted modules. |
 | `.components(templates)` | Extra template-only components, e.g. a WASM package's `components`. |
 | `.listen(port?)` | Start the Bun HTTP + WebSocket server. Returns `Promise<this>`. |
 | `.prepare()` / `.createSession(transport)` / `.createHandler()` | Host sessions on your own WebSocket stack instead of `listen()`. |
-| `.stop()` | Stop the server. |
+| `.stop()` | Stop the server: close the connections `listen()` accepted (their sessions are torn down) and unregister the hosted modules it registered. Sessions from `createSession(transport)` are the caller's to close and `destroy()`. |
 | `.getClientCount()` | Number of active connections. |
 | `.getSessionStats()` | `{ activeSessions, pendingSessions, totalConnections }` |
 | `.broadcast(message)` | Send a server message to every connected client. |
@@ -553,6 +554,24 @@ A listed name can be sent by any connected client at any time, whatever is on it
 **Upgrading:** this check is new. If your clients dispatch actions by name — the web client's `navigation: { backAction }` option, `navigateBack` handlers, custom native clients — those actions are now refused until you list them with `allowUnboundClientActions([...])`. UI events from Hypen renderers need no change.
 </Callout>
 
+## Client state writes
+
+The wire protocol has an `updateState` message that replaces module state wholesale: any module of the session, and with `.syncActions()` every other session's too. Hypen Studio's state editor and time travel send it. Honouring it would let any client write state no node on its screen is bound to (`isAdmin: true`), so `RemoteServer` refuses it by default — with one warning per session and no state change.
+
+```typescript
+// A local development server only: the developer is the client.
+await new RemoteServer()
+  .source("./src/components")
+  .allowClientStateUpdates()
+  .listen(3000);
+```
+
+Never enable it on a server that untrusted clients can reach. The CLI's own dev servers (`hypen dev`, `hypen test`, `hypen run --studio`, Studio's engine) opt in; what `hypen init` scaffolds and `hypen build` produces does not. On Cloudflare the switch is `clientStateUpdates` on `defineHypenWorker` / the Durable Object config.
+
+<Callout type="warn">
+**Upgrading:** a server that used Studio's time travel against it needs `.allowClientStateUpdates()` (development builds only). Tooling can check for the switch with `HOSTED_FEATURES.includes("client-state-updates")`.
+</Callout>
+
 ## Hosted WASM modules
 
 A `RemoteServer` can run modules compiled to WebAssembly Components (from Rust, Go or TypeScript) next to your TypeScript modules, in the same engine. They render, route and talk to your modules like any other module, but only through the capabilities you grant them.
@@ -579,6 +598,23 @@ await new RemoteServer()
   })
   .listen(3000);
 ```
+
+`hostedModules({...})` also takes `onModuleOutput: ({ module, scope, sessionId, stream, line }) => …`, which receives what hosted modules write to their WASI stdout / stderr (a `println!`, a Rust panic message), one line at a time (cut at 8192 characters). A module never writes to the server process's own stdio; without the hook the lines are logged at debug level.
+
+In a server-entry project (`"entry": "./src/app.ts"`), `hypen dev` resolves `hypen.json`'s hosted modules and packages itself — manifests verified, internals namespaced, source packages built, grants applied — and hands the result to your script through the `HYPEN_HOSTED_MANIFEST` environment variable. `loadHostedManifest(path?)` reads it:
+
+```typescript
+import { RemoteServer, loadHostedManifest } from "@hypen-space/server";
+
+const hosted = loadHostedManifest(); // empty lists outside `hypen dev`
+await new RemoteServer()
+  .source("./src/components")
+  .wasmModules(hosted.modules)
+  .components(hosted.components)
+  .listen(Number(process.env.PORT ?? 3000));
+```
+
+`path` defaults to the variable; with neither, both lists are empty. A file that cannot be read or is not a format-1 manifest throws `HostedModuleSetupError` (`MANIFEST_INVALID`), as does anything `wasmModule()` refuses in an entry.
 
 `hypen dev` does the same from `hypen.json` (`hypen add`). See [WASM Modules](/docs/guide/wasm-modules) for packages, grants, HTTP and failures, and [WASM Module Security](/docs/guide/wasm-module-security) before running modules you did not write.
 
