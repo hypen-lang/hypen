@@ -73,67 +73,81 @@ const VERSION = getVersion();
 const HELP = `${renderBanner(VERSION, "Declarative UI framework CLI")}
   ${boldYellow("Usage:")}
     hypen <command> [options]
+    hypen <command> --help      ${dim("that command's own flags and examples")}
 
   ${boldYellow("Commands:")}
-    ${pink("init")} [name]     Create a new Hypen project
-    ${pink("dev")}             Start development server
-    ${pink("build")}           Build for production
-    ${pink("generate")}        Generate component imports
-    ${pink("add")} <package>   Install a WASM module package (npm name, directory, .tgz)
-    ${pink("remove")} <name>   Remove an installed module package (or one module)
-    ${pink("modules")}         List installed module packages: granted vs requested
-    ${pink("pack")}            Pack this module project into an npm-publishable package
-    ${pink("check")} [path...] Accessibility + template checks over .hypen files
-    ${pink("a11y")} [path...]  Accessibility checks only
-    ${pink("theme")} export    Export design tokens (CSS, Android, iOS)
-    ${pink("studio")}          Open Hypen Studio IDE
-    ${pink("test")}            Open Studio Test Mode (live previews + device mirrors)
-    ${pink("run")} <platform>  Install and launch on device (android|ios|desktop)
+    ${dim("Project")}
+      ${pink("init")} [name]       Create a new Hypen project
+      ${pink("dev")}               Start the development server (hot reload)
+      ${pink("build")}             Build for production (${dim("--target wasm")}: portable WASM modules)
+      ${pink("generate")}          Generate component imports
+      ${pink("run")} <platform>    Install and launch on a device (android|ios|desktop)
 
-  ${boldYellow("Options:")}
-    -h, --help      Show this help message (${dim("hypen <command> --help")} lists a
-                    command's own flags)
-    -v, --version   Show version number
-    -p, --port      Server port (dev, studio, test, run)
-    -d, --debug     dev: verbose framework logging (or ${dim("DEBUG=hypen:*")})
-    --a11y          dev: print accessibility findings on every rebuild
-    -o, --outDir    build: output directory (default: dist)
-    --format        theme export: css, android, ios or all (default: all)
-    -t, --target    build: spa (default) or wasm (module components)
-    --keep-temp     build --target wasm: keep the intermediate build directory
-    -y, --yes       add: grant exactly what the package requests
-    --grant <cap>   add: grant one capability (${dim("Pricing.reads:Cart")}, ${dim("Tax.http")}, ${dim("all")})
-    --deny <cap>    add: withhold one capability
-    --only <names>  add, pack: only these modules / components (comma-separated)
-    --as <A=B>      add: install the exported module A under the name B
-    --name <npm>    pack: the npm name of the package
-    --uninstall     remove: also remove the npm dependency
-    -m, --minify    build: minify (default on; ${dim("--no-minify")} to disable)
-    -s, --sourcemap build: emit external source maps
-    --no-open       studio/test: don't open a browser tab
-    --session <id>  studio: load a teleported hypen.space session
-    --studio-port   test, run --studio: Studio's own port (default: 5173)
-    --url <ws://>   run: connect the runner to an existing server
-    --studio        run: open Studio alongside the runner
-    --clean         run: re-download the cached runner
-    --device        run android: adb serial to use
-    --runner        run desktop: path to a hypen-browser binary
+    ${dim("WASM module packages")}
+      ${pink("add")} <package>     Install a WASM module package (npm name, directory, .tgz)
+      ${pink("remove")} <name>     Remove an installed package, or one of its modules
+      ${pink("modules")}           List installed packages: granted vs requested ${dim("(alias: list)")}
+      ${pink("pack")}              Pack this module project into an npm-publishable package
+
+    ${dim("Checks and tools")}
+      ${pink("check")} [path...]   Accessibility + template checks over .hypen files
+      ${pink("a11y")} [path...]    Accessibility checks only
+      ${pink("theme")} export      Export design tokens (CSS, Android, iOS)
+      ${pink("studio")}            Open Hypen Studio IDE
+      ${pink("test")}              Open Studio Test Mode (live previews + device mirrors)
+
+  ${boldYellow("General options:")}
+    -h, --help          Show this help (${dim("hypen <command> --help")} for one command)
+    -v, --version       Show version number
+    -p, --port <port>   Server port (dev, studio, test, run)
+    -o, --outDir <dir>  Output directory (build, pack, theme export; default: dist)
+
+  ${boldYellow("dev:")}
+    -d, --debug         Verbose framework logging (or ${dim("DEBUG=hypen:*")})
+    --a11y              Print accessibility findings on every rebuild
+
+  ${boldYellow("build:")}
+    -t, --target <t>    spa (default) or wasm (one .wasm component per module)
+    -m, --minify        Minify (default on; ${dim("--no-minify")} to disable)
+    -s, --sourcemap     Emit external source maps
+    --keep-temp         --target wasm: keep the intermediate build directory
+
+  ${boldYellow("add / remove / pack:")}
+    -y, --yes           add: grant exactly what the package requests
+    --grant <cap>       add: grant one capability (${dim("Pricing.reads:Cart")}, ${dim("Tax.http")}, ${dim("all")})
+    --deny <cap>        add: withhold one capability (wins over --yes)
+    --only <A,B>        add, pack: only these modules / components
+    --as <Name=New>     add: install the exported module Name under the name New
+    --map <M.Name=Mod>  add: where module M uses the app's Name, use the app's Mod
+    --uninstall         remove: also remove the npm dependency
+    --name <npm-name>   pack: the npm name of the package
+    --no-build          pack: pack the existing build output without rebuilding
+
+  ${boldYellow("studio / test / run / theme:")}
+    --no-open           studio, test: don't open a browser tab
+    --session <id>      studio: load a teleported hypen.space session
+    --studio-port <p>   test, run --studio: Studio's own port (default: 5173)
+    --url <ws://>       run: connect the runner to an existing server
+    --studio            run: open Studio alongside the runner
+    --clean             run: re-download the cached runner
+    --device <serial>   run android: adb serial to use
+    --runner <path>     run desktop: path to a hypen-browser binary
+    --format <f>        theme export: css, android, ios or all (default: all)
 
   ${boldYellow("Examples:")}
     ${dim("$")} hypen init my-app
     ${dim("$")} hypen dev --port 3000
-    ${dim("$")} hypen dev --a11y
-    ${dim("$")} hypen build --minify
+    ${dim("$")} hypen build
     ${dim("$")} hypen build --target wasm
     ${dim("$")} hypen add @acme/checkout
+    ${dim("$")} hypen add ./vendor/checkout --grant Pricing.reads:Cart --deny Tax.http
     ${dim("$")} hypen modules
+    ${dim("$")} hypen remove @acme/checkout
+    ${dim("$")} hypen pack --name @acme/checkout
     ${dim("$")} hypen check
-    ${dim("$")} hypen check src/components/App/component.hypen
     ${dim("$")} hypen studio --port 5173
     ${dim("$")} hypen test
     ${dim("$")} hypen run android
-    ${dim("$")} hypen run desktop
-    ${dim("$")} hypen run android --url ws://localhost:3000
     ${dim("$")} hypen run ios --studio
 `;
 
@@ -191,7 +205,11 @@ const COMMAND_HELP: Record<string, string> = {
   ${boldPink("hypen remove")} ${dim("-")} Remove an installed module package, or one of its modules
 
   ${boldYellow("Usage:")}
-    hypen remove <package | Module> [--uninstall]
+    hypen remove <package | Module> [options]
+
+  ${boldYellow("Options:")}
+    --uninstall         Also remove the npm dependency (asked in a terminal
+                        when the package is one)
 
   Removes the hypen.json entry (wasm.packages.<package>) and its record in
   hypen.lock.json. Given a module name, only that module is dropped from its
@@ -212,7 +230,15 @@ const COMMAND_HELP: Record<string, string> = {
   Per package: where it comes from, its version and whether it still is
   what was reviewed; per module: what it was granted, what it requests and
   what is withheld. Exits 1 when a package needs attention (never reviewed,
-  requests more than was reviewed, changed bytes, unreadable).
+  requests more than was reviewed, changed bytes, unreadable). It takes no
+  options and changes nothing.
+
+  A package's internal modules are listed by the names its author gave them;
+  the namespaced name each is installed under is shown once, as a detail.
+
+  ${boldYellow("Examples:")}
+    ${dim("$")} hypen modules
+    ${dim("$")} hypen add @acme/checkout      ${dim("# review a package again after it changed")}
 `,
   pack: `
   ${boldPink("hypen pack")} ${dim("-")} Pack a module project into an npm-publishable package
@@ -232,6 +258,14 @@ const COMMAND_HELP: Record<string, string> = {
     --only <A,B>        Pack only these modules / components
     -o, --outDir <dir>  Output directory (default: hypen.json "outDir", else dist)
     --no-build          Pack the existing <outDir>/wasm without rebuilding
+
+  The package's identity comes from hypen.json "wasm" (name, version,
+  description, exports, external), falling back to package.json / Cargo.toml.
+
+  ${boldYellow("Examples:")}
+    ${dim("$")} hypen pack
+    ${dim("$")} hypen pack --name @acme/checkout
+    ${dim("$")} hypen pack --only Checkout,Cart,Pricing --no-build
 `,
   init: `
   ${boldPink("hypen init")} ${dim("-")} Create a new Hypen project
@@ -260,9 +294,19 @@ const COMMAND_HELP: Record<string, string> = {
                         every rebuild (also hypen.json ${dim('"a11y": { "dev": true }')})
 
   Serves the web client at http://localhost:<port> and a Remote UI endpoint
-  at ws://localhost:<port> for native runners. Server-based projects
-  (hypen.json "entry" is a .ts/.js script) run that script with ${dim("bun --hot")}
-  and receive the port as ${dim("PORT")}.
+  at ws://localhost:<port> for native runners.
+
+  WASM modules declared in hypen.json (${dim("wasm.packages")}, written by ${dim("hypen add")};
+  ${dim("wasm.modules.<Name>.component")}) run in the same server. A package marked
+  ${dim('"source": true')} is built from its module project and rebuilt when its
+  sources change; ${dim("hypen add")} / ${dim("hypen remove")} in another terminal are applied
+  to the running server (open pages reconnect).
+
+  Server-based projects (hypen.json "entry" is a .ts/.js script) run that
+  script with ${dim("bun --hot")} and receive the port as ${dim("PORT")}. The script builds
+  its own server, so hypen.json's WASM modules are handed to it instead:
+  resolved into .hypen/hosted.json, whose path is in ${dim("HYPEN_HOSTED_MANIFEST")};
+  the banner prints the lines that load it.
 
   Runs under Bun or Node. Under Node the project's ${dim("component.ts")} modules
   are imported directly, which needs Node >= 22.18 (TypeScript type
@@ -302,7 +346,10 @@ const COMMAND_HELP: Record<string, string> = {
     target), go.mod (Go, needs tinygo >= 0.39 + wit-bindgen-go), else
     TypeScript (needs @bytecodealliance/jco); hypen.json "wasm.language"
     ("ts" | "go" | "rust") overrides detection. --minify / --sourcemap do
-    not apply.
+    not apply. Go is experimental (not exercised in CI): a Go module gets
+    its state, actions and lifecycle only, and "http" cannot be granted to it.
+    Also written: hypen-modules.json, the package manifest ${dim("hypen pack")} and
+    ${dim("hypen add")} work with.
     Modules are deny-by-default: grant capabilities per module in hypen.json,
     e.g. ${dim('"wasm": { "modules": { "Cart": { "reads": ["Catalog"],')}
     ${dim('"dispatches": ["Catalog"], "storage": ["app"], "http": true } } }')}
@@ -2065,7 +2112,7 @@ if (!values.debug && isHypenDebugEnv(process.env.DEBUG)) {
 
 // Handle global flags. `hypen <command> --help` prints that command's help.
 if (values.help) {
-  const cmd = positionals[0];
+  const cmd = positionals[0] === "list" ? "modules" : positionals[0];
   if (cmd === "run") {
     const { RUN_HELP } = await import("../src/run.js");
     console.log(RUN_HELP);
@@ -2185,8 +2232,10 @@ switch (command) {
   case "remove":
     await moduleCommand(async (m) => {
       if (!positionals[1]) {
-        console.error(`\n  Usage: hypen remove <package | Module>   ${dim("(see: hypen modules)")}\n`);
-        process.exit(1);
+        throw new m.BuildError("hypen remove needs the package (or the one module) to remove.", {
+          code: "NOT_INSTALLED",
+          hint: "e.g. `hypen remove @acme/checkout`, `hypen remove Tax` — `hypen modules` lists what is installed",
+        });
       }
       const prompter = m.terminalPrompter();
       try {
@@ -2264,7 +2313,7 @@ switch (command) {
 
   default:
     if (command) {
-      const known = ["init", "dev", "build", "generate", "add", "remove", "modules", "pack", "check", "a11y", "studio", "test", "run"];
+      const known = ["init", "dev", "build", "generate", "add", "remove", "modules", "list", "pack", "check", "a11y", "theme", "studio", "test", "run"];
       const guess = known.find((k) => k.startsWith(command.slice(0, 2)));
       console.error(`\n  Unknown command: ${command}${guess ? ` (did you mean ${pink(guess)}?)` : ""}`);
       console.error(`  Run ${dim("hypen --help")} for the list of commands.\n`);
