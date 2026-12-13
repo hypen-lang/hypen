@@ -207,7 +207,12 @@ and the `MAX_HTTP_*` limits. (`packages/core/src/http.ts` and
 **Blocking** `wasi:http` is preview2-shim's: it works where the shim can
 park the thread (Node, Bun) and not in a browser (below). With `httpHosts`
 set, the host checks every blocking request's authority against the
-allowlist before handing it to the shim.
+allowlist before handing it to the shim. Nothing else of the host's policy
+applies to it (a server's private-network rule, redirect checks and
+`onHttpRequest` cover deferred requests only), and the shim's Node request
+path can still reach code that exits the process — unlike `wasi:cli/exit`,
+which the sandbox turns into a trap. On a server, grant `http` only to
+modules that use the deferred form.
 
 ## Storage
 

@@ -165,8 +165,14 @@ parsing with the allowlist applied at queue time, at admission and per
 redirect hop, and authorization of client actions against the rendered tree.
 On the native host every call is bounded in time (epoch interruption plus a
 wall-clock timeout covering host calls) and every instance in total memory.
-What this does not cover — DNS-level SSRF, the dev runtime's open loopback,
-the JS host's unbounded CPU and its `wasi:cli` shims — is listed in the
+The JS host links a sandboxed `wasi:cli` like the native host's empty
+context (no environment, arguments or working directory, closed stdin,
+`exit` traps only the instance, stdout / stderr to a per-module hook) and an
+empty `wasi:filesystem`. What this does not cover — DNS-level SSRF, the dev
+runtime's open loopback, the JS host's unbounded CPU, and blocking
+`wasi:http` through the JS host's Node shim (none of the server's egress
+checks but `httpHosts`, and a shim code path that can exit the process) —
+is listed in the
 [security model](../hypen-docs/content/docs/guide/wasm-module-security.mdx#what-is-not-protected).
 
 ## Design decisions
