@@ -165,6 +165,23 @@ describe.skipIf(skip)("what a session needs", () => {
     expect(err.hint).toContain("reports that version but lacks the feature");
   });
 
+  test("a package module carries its package label, only to a server that knows the option", async () => {
+    const { app, wasm } = await appWithCounters("label");
+    const optionsSeen = (serverPackage: Record<string, unknown>): Array<Record<string, unknown>> => {
+      const seen: Array<Record<string, unknown>> = [];
+      const spy = { ...serverPackage, wasmModule: (options: Record<string, unknown>) => (seen.push(options), {}) };
+      const fake = { wasmModules: fn, hostedModules: fn, components: fn, reloadWasmModule: async () => ({}) as never };
+      new DevPrebuiltModules({ wasm, projectRoot: app, serverPackage: spy }).attach(fake);
+      return seen;
+    };
+    const current = optionsSeen(currentServer);
+    expect(current.length).toBeGreaterThan(0);
+    for (const options of current) expect(options.packageLabel).toBe("./vendor/counters");
+    // A server from before `packageLabel` refuses unknown option keys.
+    const older = { ...currentServer, HOSTED_FEATURES: (currentServer.HOSTED_FEATURES as string[]).filter((id) => id !== "builtin-name-check") };
+    for (const options of optionsSeen(older)) expect("packageLabel" in options).toBe(false);
+  });
+
   test("the current server passes", async () => {
     const { app, wasm } = await appWithCounters("current");
     expect(new DevPrebuiltModules({ wasm, projectRoot: app, serverPackage: currentServer }).size).toBe(2);

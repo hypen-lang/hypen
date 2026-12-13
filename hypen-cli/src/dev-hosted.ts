@@ -21,7 +21,7 @@ import { buildSourcePackage, type BuiltSource } from "./wasm/build.js";
 import { parseWasmConfig, type PackageDeclaration, type WasmConfig } from "./wasm/config.js";
 import { resolveHosted, type PackageComponentUse, type ResolvedHosted } from "./wasm/packages.js";
 import { readProjectConfig } from "./project-config.js";
-import { assertServerSupports, requiredServerFeatures } from "./server-compat.js";
+import { assertServerSupports, requiredServerFeatures, serverFeatureIds } from "./server-compat.js";
 import type { PrebuiltModule } from "./wasm/types.js";
 
 /** The slice of the project's `@hypen-space/server` this file uses. */
@@ -42,6 +42,7 @@ export interface HostedServerPackage {
     declaredAt: string;
     grantsAt: string;
     label?: string;
+    packageLabel?: string;
   }) => HostedModuleDefinition;
 }
 
@@ -436,6 +437,12 @@ export class DevPrebuiltModules {
       // What the module is called in its package, when it is installed
       // under another name (diagnostics say `Cart`, not the namespaced name).
       ...(module.package !== undefined && module.package.name !== module.name ? { label: module.package.name } : {}),
+      // The package it comes from (its `wasm.packages` key), so the server's
+      // errors name it. `packageLabel` came with the built-in name check; an
+      // older server refuses option keys it does not know.
+      ...(module.package !== undefined && serverFeatureIds(this.options.serverPackage).has("builtin-name-check")
+        ? { packageLabel: module.package.from }
+        : {}),
     });
   }
 
