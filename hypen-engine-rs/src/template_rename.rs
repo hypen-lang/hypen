@@ -82,8 +82,12 @@ fn collect<'r>(
     renames: &'r [(String, String)],
     edits: &mut Vec<(Range<usize>, &'r str)>,
 ) {
-    if let Some((_, to)) = renames.iter().find(|(from, _)| *from == component.name) {
-        edits.push((component.metadata.name_range.clone(), to));
+    // A folded applicator in a block (`Column { .padding(4) }`) is carried
+    // as a child named `.padding`: not a component, never renamed.
+    if is_component_name(&component.name) {
+        if let Some((_, to)) = renames.iter().find(|(from, _)| *from == component.name) {
+            edits.push((component.metadata.name_range.clone(), to));
+        }
     }
     for child in &component.children {
         collect(child, renames, edits);
@@ -208,6 +212,9 @@ pub fn list_template_components(source: &str) -> Result<Vec<String>, RenameError
     Ok(all
         .into_iter()
         .skip(usize::from(declared))
+        // Not a folded applicator (`Column { .padding(4) }`, carried as a
+        // child named `.padding`).
+        .filter(|name| is_component_name(name))
         .filter(|name| seen.insert(name.clone()))
         .collect())
 }
@@ -383,6 +390,45 @@ module Cart {
             list_template_components(&out).unwrap(),
             ["Ns__Column", "Ns__A", "Ns__B"]
         );
+    }
+
+    #[test]
+    fn applicators_are_not_components_whatever_they_are_called() {
+        // An applicator named like a component, in a chain and folded into a
+        // block; a component named like an applicator.
+        let source = "Column { Text(\"x\").Cart(1) .Cart {} padding {} }.padding(4).Cart { Cart {} }";
+        assert_eq!(
+            list_template_components(source).unwrap(),
+            ["Column", "Text", "padding", "Cart"]
+        );
+        assert_eq!(
+            rename(source, &[("Cart", "Ns__Cart"), ("padding", "Ns__padding")]).unwrap(),
+            "Column { Text(\"x\").Cart(1) .Cart {} Ns__padding {} }.padding(4).Cart { Ns__Cart {} }"
+        );
+        // A `from` that is not a component name occurs nowhere.
+        assert_eq!(rename(source, &[(".Cart", "X"), ("", "Y")]).unwrap(), source);
+    }
+
+    /// The engine registers a template as ONE component
+    /// (`Component::from_source`); a source it would not accept — `import`
+    /// lines, several top-level components — is refused here too, never
+    /// half-rewritten.
+    #[test]
+    fn a_source_the_engine_would_not_register_is_refused() {
+        for source in [
+            "import { Cart } from \"./cart\"\nmodule App { Cart {} }",
+            "module Cart { }\nmodule Other { Cart {} }",
+        ] {
+            assert!(
+                matches!(rename(source, &[("Cart", "X")]), Err(RenameError::Parse(_))),
+                "{source}"
+            );
+            assert!(
+                matches!(list_template_components(source), Err(RenameError::Parse(_))),
+                "{source}"
+            );
+            assert!(crate::ir::Component::from_source("C", source).is_err(), "{source}");
+        }
     }
 
     #[test]
