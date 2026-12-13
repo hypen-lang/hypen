@@ -280,7 +280,7 @@ export class DevPrebuiltModules {
     // sentence, instead of failing later on an option it does not know.
     assertServerSupports({
       serverPackage: options.serverPackage,
-      needs: requiredServerFeatures(this.modules, this.components),
+      needs: requiredServerFeatures(this.modules, this.components, this.config),
       serverVersion: options.serverVersion,
     });
   }

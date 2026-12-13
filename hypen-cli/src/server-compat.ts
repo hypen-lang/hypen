@@ -20,6 +20,7 @@ import { fileURLToPath } from "url";
 import { BuildError } from "./build-error.js";
 import { findPackageRoot, resolveFromProject } from "./dev-resolve.js";
 import { linkRequirements, readComponentImports } from "./wasm/component-imports.js";
+import type { WasmConfig } from "./wasm/config.js";
 import type { PrebuiltModule } from "./wasm/types.js";
 
 /** A capability of `@hypen-space/server`'s hosted-module support, by its `HOSTED_FEATURES` id. */
@@ -31,7 +32,9 @@ export type HostedFeature =
   /** Per-module alias tables: a package's internal modules under its namespace. */
   | "aliases"
   /** `hypen:http/deferred`: host-performed HTTP for hosted modules. */
-  | "deferred-http";
+  | "deferred-http"
+  /** `grants.httpHosts`: narrowing `http` to a host allowlist. */
+  | "http-hosts";
 
 /** For messages: what each feature is to a person. */
 const FEATURE_WORDS: Record<HostedFeature, string> = {
@@ -39,6 +42,7 @@ const FEATURE_WORDS: Record<HostedFeature, string> = {
   packages: "module packages",
   aliases: "namespaced package internals (module aliases)",
   "deferred-http": "deferred HTTP for hosted modules",
+  "http-hosts": "HTTP host allowlists (httpHosts)",
 };
 
 /**
@@ -50,6 +54,7 @@ const FEATURE_PROBES: Record<HostedFeature, readonly string[]> = {
   packages: ["wasmModule", "loadWasmPackage"],
   aliases: ["wasmModule", "packageNamespace", "renameTemplateComponents"],
   "deferred-http": ["wasmModule", "httpTargetNetwork"],
+  "http-hosts": ["wasmModule", "httpHostsNameExplicitly"],
 };
 
 export interface ServerFeatures {
@@ -92,7 +97,9 @@ export interface FeatureNeed {
  */
 export function requiredServerFeatures(
   modules: readonly PrebuiltModule[],
-  components: ReadonlyArray<{ packageName: string; from: string }>
+  components: ReadonlyArray<{ packageName: string; from: string }>,
+  /** Where the grants of hand-declared modules (`wasm.modules.<Name>`) live. */
+  config?: Pick<WasmConfig, "modules">
 ): FeatureNeed[] {
   const needs = new Map<HostedFeature, FeatureNeed>();
   const need = (feature: HostedFeature, neededBy: string, field: string): void => {
@@ -112,6 +119,8 @@ export function requiredServerFeatures(
       // A missing file is reported by whoever resolved the module.
     }
     if (imports !== null && linkRequirements(imports).http === "hypen:http/deferred") need("deferred-http", who, module.field);
+    const hosts = module.grants?.httpHosts ?? config?.modules.get(module.name)?.httpHosts ?? [];
+    if (hosts.length > 0) need("http-hosts", who, module.field);
   }
   const first = components[0];
   if (first !== undefined) need("packages", `${first.packageName} of ${first.from}`, "wasm.packages");

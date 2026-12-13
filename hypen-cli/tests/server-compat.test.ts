@@ -71,7 +71,8 @@ describe("what a server supports", () => {
 
   test("the server in this repository supports everything the CLI asks for", () => {
     const features = serverFeatures(currentServer);
-    for (const feature of ["hosted-modules", "packages", "aliases", "deferred-http"] as const) {
+    expect(features.from).toBe("marker");
+    for (const feature of ["hosted-modules", "packages", "aliases", "deferred-http", "http-hosts"] as const) {
       expect([feature, features.has(feature)]).toEqual([feature, true]);
     }
   });
@@ -104,6 +105,13 @@ describe.skipIf(skip)("what a session needs", () => {
     const plain = resolveHosted(parseWasmConfig({ modules: { Tally: { component: fixture("counter_module.wasm"), storage: ["cloud"] } } }), dir);
     expect(requiredServerFeatures(plain.modules, plain.components).map((n) => n.feature)).toEqual(["hosted-modules"]);
     const http = resolveHosted(parseWasmConfig({ modules: { Fetcher: { component: fixture("deferred_http_module.wasm"), http: true } } }), dir);
+    // A host allowlist is its own feature (older servers reject the key).
+    const narrowed = parseWasmConfig({ modules: { Fetcher: { component: fixture("deferred_http_module.wasm"), http: true, httpHosts: ["api.example.com"] } } });
+    expect(requiredServerFeatures(resolveHosted(narrowed, dir).modules, [], narrowed).map((n) => n.feature)).toEqual([
+      "hosted-modules",
+      "deferred-http",
+      "http-hosts",
+    ]);
     expect(requiredServerFeatures(http.modules, http.components)).toEqual([
       { feature: "hosted-modules", neededBy: "Fetcher", field: "wasm.modules.Fetcher" },
       { feature: "deferred-http", neededBy: "Fetcher", field: "wasm.modules.Fetcher" },

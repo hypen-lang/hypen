@@ -267,7 +267,7 @@ three mechanisms:
 
 Before anything is passed to the project's `@hypen-space/server`,
 `server-compat.ts` works out which features the session needs
-(`requiredServerFeatures`: hosting, packages, aliases, deferred HTTP) and
+(`requiredServerFeatures`: hosting, packages, aliases, deferred HTTP, httpHosts) and
 checks them (`serverFeatures`: the server's `HOSTED_FEATURES` list when it
 exports one, else the exports each feature came with) → `SERVER_OUTDATED`
 ("Update @hypen-space/server (project has X; this CLI needs ≥ Y for …)").
