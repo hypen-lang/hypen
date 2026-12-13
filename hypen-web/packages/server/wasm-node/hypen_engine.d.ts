@@ -468,13 +468,23 @@ export class WasmEngine {
      *   `Uint8Array` passed as is. Omitted = `{}`.
      * - `actions`: an action-list override; omitted = the module's own
      *   `actions` export.
+     * - `state`: the state the module already has (a JSON object) — a
+     *   session being resumed. Omitted (`undefined` / `null`) = a new
+     *   module, whose state is what its `init` returns. When given, `init`
+     *   is **not** called and `config` is not used: the scope is seeded
+     *   with `state` as is, and the module sees it on its next call
+     *   (`on_activated` when the scope is activated, as for any module).
+     *   Anything but a plain JSON object is refused with `invalidState`
+     *   (`stage: "resume"`) before the host is asked for anything.
+     *   Engines that have this argument list `"resume-state"` in
+     *   `hostedFeatures()`; older ones ignore it and run `init`.
      *
-     * Runs `register` → `instantiate` → `init` → `actions` in the host and
-     * seeds the scope's state from what `init` returned. Returns
+     * Runs `register` → `instantiate` → `init` (unless `state` is given) →
+     * `actions` in the host and seeds the scope's state. Returns
      * `{ scope, component, instanceId, actions, wildcard }`. On any failure
      * nothing stays wired and the instance is destroyed again.
      */
-    registerHostedModule(scope: string, component: string | null | undefined, manifest: any, config: any, actions: any): any;
+    registerHostedModule(scope: string, component: string | null | undefined, manifest: any, config: any, actions: any, state: any): any;
     /**
      * Register a named module for multi-module apps.
      */
@@ -785,6 +795,30 @@ export function diffPaths(old_json: string, new_json: string): string;
  * Percent-encode a string for URL query components.
  */
 export function encodeUriComponent(input: string): string;
+
+/**
+ * The optional features of the hosted-module surface this engine build
+ * has, for callers that must run against older engines too:
+ *
+ * - `"resume-state"`: `registerHostedModule` takes a sixth argument, the
+ *   state of a module being resumed (no `init`).
+ * - `"list-template-components"`: the free function
+ *   `listTemplateComponents(source)` exists.
+ *
+ * An engine without this function has none of them.
+ */
+export function hostedFeatures(): string[];
+
+/**
+ * The components a template refers to: the name of every component tag, in
+ * document order, each once. The template's own `module` / `component`
+ * declaration is not a reference and is left out; names inside strings,
+ * comments, bindings and argument values are never listed. See
+ * [`crate::template_rename::list_template_components`].
+ *
+ * Throws `{ type: "parseError" }` when the template does not parse.
+ */
+export function listTemplateComponents(source: string): string[];
 
 export function main(): void;
 

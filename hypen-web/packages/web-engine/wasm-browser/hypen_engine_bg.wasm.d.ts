@@ -6,6 +6,7 @@ export const buildUrl: (a: number, b: number, c: number, d: number) => [number, 
 export const decodeUriComponent: (a: number, b: number) => [number, number];
 export const diffPaths: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const encodeUriComponent: (a: number, b: number) => [number, number];
+export const listTemplateComponents: (a: number, b: number) => [number, number, number, number];
 export const main: () => void;
 export const matchPath: (a: number, b: number, c: number, d: number) => [number, number];
 export const parseQuery: (a: number, b: number) => [number, number];

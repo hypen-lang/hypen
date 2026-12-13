@@ -769,6 +769,29 @@ export function encodeUriComponent(input) {
     }
 }
 
+/**
+ * The components a template refers to: the name of every component tag, in
+ * document order, each once. The template's own `module` / `component`
+ * declaration is not a reference and is left out; names inside strings,
+ * comments, bindings and argument values are never listed. See
+ * [`crate::template_rename::list_template_components`].
+ *
+ * Throws `{ type: "parseError" }` when the template does not parse.
+ * @param {string} source
+ * @returns {string[]}
+ */
+export function listTemplateComponents(source) {
+    const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.listTemplateComponents(ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v2;
+}
+
 export function main() {
     wasm.main();
 }

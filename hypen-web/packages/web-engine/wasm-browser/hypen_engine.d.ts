@@ -375,6 +375,17 @@ export function diffPaths(old_json: string, new_json: string): string;
  */
 export function encodeUriComponent(input: string): string;
 
+/**
+ * The components a template refers to: the name of every component tag, in
+ * document order, each once. The template's own `module` / `component`
+ * declaration is not a reference and is left out; names inside strings,
+ * comments, bindings and argument values are never listed. See
+ * [`crate::template_rename::list_template_components`].
+ *
+ * Throws `{ type: "parseError" }` when the template does not parse.
+ */
+export function listTemplateComponents(source: string): string[];
+
 export function main(): void;
 
 /**
@@ -461,6 +472,7 @@ export interface InitOutput {
     readonly decodeUriComponent: (a: number, b: number) => [number, number];
     readonly diffPaths: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly encodeUriComponent: (a: number, b: number) => [number, number];
+    readonly listTemplateComponents: (a: number, b: number) => [number, number, number, number];
     readonly main: () => void;
     readonly matchPath: (a: number, b: number, c: number, d: number) => [number, number];
     readonly parseQuery: (a: number, b: number) => [number, number];
