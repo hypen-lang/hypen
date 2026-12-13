@@ -19,7 +19,7 @@ returns, and dispatches that action with the outcome:
 ```ts
 .onAction("refresh", ({ state, context }) => {
   state.status = "loading…";
-  context.http!.get(state.endpoint, { then: "loaded", tag: String(state.requests) });
+  context.http.get(state.endpoint, { then: "loaded", tag: String(state.requests) });
 })
 .onAction("loaded", ({ action, state }) => {
   const response = action.payload;

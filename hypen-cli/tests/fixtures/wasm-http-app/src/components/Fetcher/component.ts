@@ -19,11 +19,11 @@ export default app
     const { url = "https://api.example.test/hello", uncaught = false } = (action.payload ?? {}) as LoadPayload;
     state.status = "loading";
     if (uncaught) {
-      context.http!.get(url, { then: "loaded" });
+      context.http.get(url, { then: "loaded" });
       return;
     }
     try {
-      context.http!.get(url, { then: "loaded", tag: "get", headers: { accept: "application/json" } });
+      context.http.get(url, { then: "loaded", tag: "get", headers: { accept: "application/json" } });
     } catch (err) {
       if (!isModuleHttpError(err)) throw err;
       state.status = "refused";
@@ -32,7 +32,7 @@ export default app
   })
   .onAction("post", ({ state, context }) => {
     state.status = "loading";
-    context.http!.send(
+    context.http.send(
       { url: "https://api.example.test/echo", body: { name: "kettle", qty: 2 }, timeoutMs: 5000 },
       { then: "loaded", tag: "post" }
     );

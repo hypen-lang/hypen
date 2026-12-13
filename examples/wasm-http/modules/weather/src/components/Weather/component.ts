@@ -48,7 +48,7 @@ export default app
     try {
       // Queued, not sent: this returns immediately. `tag` comes back with
       // the response, so a late answer to an older click can be told apart.
-      context.http!.get(options.url ?? state.endpoint, {
+      context.http.get(options.url ?? state.endpoint, {
         then: "loaded",
         tag: String(state.requests),
         timeoutMs: options.timeoutMs,
