@@ -1,0 +1,236 @@
+name: Runtime Binaries
+
+# Builds prebuilt `hypen-runtime` binaries (the standalone native program
+# that runs a `hypen build --target wasm` app: `hypen-runtime --app
+# dist/wasm/app.json`) and attaches them to the GitHub release. Runs on
+# demand, when a release is published, and from release.yml (same trigger
+# set as desktop-installers.yml, which this follows).
+#
+#   build (matrix)  cargo build --release (workspace profile: opt-level "z",
+#                   LTO) of the `hypen-engine` crate's `hypen-runtime` bin,
+#                   smoke-tested on its own runner, archived:
+#                     hypen-runtime-<version>-<target>.tar.gz   (.zip on Windows)
+#                     └── hypen-runtime-<version>-<target>/
+#                         ├── hypen-runtime[.exe]
+#                         ├── LICENSE
+#                         └── README.md
+#   publish         SHA256SUMS over every archive; attach all of them to the
+#                   release when there is a tag.
+#
+# `hypen run wasm` (hypen-cli/src/runtime.ts) downloads the archive for the
+# CLI's own version from releases/download/v<version>/, checks it against
+# SHA256SUMS and caches it under ~/.hypen/runners/hypen-runtime/. Asset
+# names and the archive layout are that contract: change both together.
+#
+# Every runner below is the target's own architecture, so every target is
+# smoke-tested by running the binary (--help, --version, and one action
+# through the committed fixture app). Binaries are unsigned, like the
+# desktop installers.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build and attach binaries to (optional; without it the archives are only workflow artifacts)"
+        required: false
+        type: string
+  release:
+    types: [published]
+  # release.yml calls this after creating the release: a release created
+  # with GITHUB_TOKEN does not fire `release: published` for other workflows.
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to attach the binaries to (e.g. v0.6.7)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: hypen-runtime (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux binaries are built on 22.04 so they need at most its glibc
+          # (2.35), as publish-kotlin.yml does for the JVM natives.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          # Native Intel runner (as desktop-installers.yml uses), so the
+          # x86_64 binary is run, not only built.
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Oldest macOS the binaries run on (same as the JVM natives).
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # No debug info for the wasmtime build (rust.yml's module-host job).
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.sha }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # A key of its own: wasmtime in release + LTO is a large cache that
+      # must not evict the test jobs' caches (or the desktop installers').
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: runtime-binaries-${{ matrix.target }}
+
+      - name: Resolve version
+        id: version
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ -n "$TAG" ] && [ "${TAG#v}" != "$crate" ]; then
+            echo "::error::tag $TAG does not match the workspace version $crate (run scripts/bump-versions.sh)"
+            exit 1
+          fi
+          echo "version=$crate" >> "$GITHUB_OUTPUT"
+          echo "Version: $crate"
+
+      - name: Build hypen-runtime
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # Link the MSVC runtime statically so the binary does not need
+            # vcruntime140.dll (publish-kotlin.yml does the same).
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+          cargo build --release --locked -p hypen-engine \
+            --features runtime-bin --bin hypen-runtime \
+            --target ${{ matrix.target }}
+
+      - name: Smoke test
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/hypen-runtime"
+          [ "$RUNNER_OS" = "Windows" ] && bin="$bin.exe"
+          ls -l "$bin"
+          "$bin" --help > /dev/null
+          first=$("$bin" --version | head -1)
+          echo "$first"
+          case "$first" in
+            "hypen-runtime $VERSION "*) ;;
+            *) echo "::error::--version says '$first', expected hypen-runtime $VERSION"; exit 1 ;;
+          esac
+          # Boot the committed two-module fixture app and send one action
+          # through the REPL: proves wasmtime compiles and instantiates a
+          # component and the engine renders the reducer's new state.
+          out=$(printf 'counter:increment\n' | "$bin" --app hypen-engine-rs/tests/fixtures/app/app.json 2>&1)
+          echo "$out" | tail -5
+          echo "$out" | grep -q 'Counter scope count: 1' || {
+            echo "::error::the fixture app did not render the incremented count"
+            echo "$out"
+            exit 1
+          }
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="hypen-runtime-$VERSION-${{ matrix.target }}"
+          exe=hypen-runtime
+          [ "$RUNNER_OS" = "Windows" ] && exe=hypen-runtime.exe
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/$exe" "dist/$name/"
+          cp LICENSE "dist/$name/LICENSE"
+          cat > "dist/$name/README.md" <<EOF
+          # hypen-runtime $VERSION (${{ matrix.target }})
+
+          Runs a Hypen app built with \`hypen build --target wasm\`:
+
+              $exe --app dist/wasm/app.json --serve 3000
+
+          then open http://127.0.0.1:3000/. Without \`--serve\` it reads
+          actions from stdin. \`$exe --help\` lists every flag. The easiest
+          way to run it is \`hypen run wasm\`, which downloads, verifies and
+          starts this binary for you.
+
+          Verify the download against SHA256SUMS from the same release:
+
+              sha256sum --check --ignore-missing SHA256SUMS
+
+          Unsigned: on macOS, clear the quarantine flag if Gatekeeper refuses
+          it (\`xattr -d com.apple.quarantine $exe\`).
+
+          Source: https://github.com/hypen-lang/hypen (MIT, see LICENSE).
+          EOF
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "$name.zip" "$name" > /dev/null
+            echo "archive=dist/$name.zip" >> "$GITHUB_OUTPUT"
+          else
+            tar -czf "$name.tar.gz" "$name"
+            echo "archive=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypen-runtime-${{ matrix.target }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Checksums + attach
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hypen-runtime-*
+          path: dist
+          merge-multiple: true
+
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ls -l
+          count=$(ls hypen-runtime-* | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "::error::expected 5 archives, found $count"
+            exit 1
+          fi
+          sha256sum hypen-runtime-* > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypen-runtime-release
+          path: dist/
+          if-no-files-found: error
+
+      # Archives and SHA256SUMS go up together, from one job, so a release
+      # never has archives without the checksums covering them.
+      - name: Attach to release
+        if: inputs.tag != '' || github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        working-directory: dist
+        run: gh release upload "$TAG" hypen-runtime-* SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

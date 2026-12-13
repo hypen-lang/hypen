@@ -470,3 +470,14 @@ jobs:
     uses: ./.github/workflows/desktop-installers.yml
     with:
       tag: "v${{ needs.resolve.outputs.version }}"
+
+  # ── hypen-runtime prebuilt binaries ──────────────────────────────
+  # `hypen run wasm` downloads hypen-runtime-<version>-<target>.tar.gz
+  # (.zip on Windows) for the CLI's own version from this release and
+  # checks it against the release's SHA256SUMS.
+  runtime-binaries:
+    name: Runtime Binaries
+    needs: [resolve, github-release]
+    uses: ./.github/workflows/runtime-binaries.yml
+    with:
+      tag: "v${{ needs.resolve.outputs.version }}"
