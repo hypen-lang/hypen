@@ -223,6 +223,12 @@ fn collect_ref_sites(
     for child in &component.children {
         collect_ref_sites(child, template, stateful, out);
     }
+    // A component used inside an applicator's block is a usage too.
+    for applicator in &component.applicators {
+        for child in &applicator.children {
+            collect_ref_sites(child, template, stateful, out);
+        }
+    }
 }
 
 /// The synthetic component name for a module's next extra config:
@@ -382,6 +388,27 @@ mod tests {
         assert_eq!(
             p.sources["Acme__Mirror__a"],
             "module Acme__Mirror__a { Text(\"@{state.seen}\") }"
+        );
+    }
+
+    /// A usage inside an applicator's block is planned like one in the
+    /// component's own block: it gets its config and, when that differs, its
+    /// own instance.
+    #[test]
+    fn a_usage_inside_an_applicator_block_is_planned_too() {
+        let p = plan_app("module App { Column { Counter() }.overlay { Counter(start: 5) } }");
+        assert_eq!(
+            scopes(&p),
+            vec![
+                ("app", &json!({})),
+                ("counter", &json!({ "start": 0 })),
+                ("counter__a", &json!({ "start": 5 })),
+                ("counter__b", &json!({ "start": 3 })),
+            ]
+        );
+        assert_eq!(
+            p.sources["App"],
+            "module App { Column { Counter() }.overlay { Counter__a(start: 5) } }"
         );
     }
 
