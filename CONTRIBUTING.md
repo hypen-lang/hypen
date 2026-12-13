@@ -313,6 +313,22 @@ Release checklist:
       version.
 - [ ] After publishing, check that `npm view @hypen-space/<pkg>@<version>`
       resolves for every package in the list above.
+- [ ] `hypen-runtime` binaries: `release.yml` calls
+      `.github/workflows/runtime-binaries.yml`, which builds and smoke-tests
+      the binary on five native runners and attaches to `vX.Y.Z`:
+      `hypen-runtime-X.Y.Z-<target>.tar.gz` for `x86_64-unknown-linux-gnu`,
+      `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`,
+      `x86_64-apple-darwin`, `hypen-runtime-X.Y.Z-x86_64-pc-windows-msvc.zip`,
+      and one `SHA256SUMS`. It fails if the tag is not the workspace version.
+      `hypen run wasm` downloads exactly these names for its own version, so
+      a release without them breaks that command for its CLI version. Check
+      the release page lists all six files, then verify one:
+      `gh release download vX.Y.Z -p 'hypen-runtime-*-x86_64-unknown-linux-gnu.tar.gz' -p SHA256SUMS`,
+      `sha256sum --check --ignore-missing SHA256SUMS`, unpack, and
+      `./hypen-runtime-X.Y.Z-x86_64-unknown-linux-gnu/hypen-runtime --version`
+      (first line `hypen-runtime X.Y.Z — …`). If the job failed, re-run it
+      from the Actions tab with the tag (`workflow_dispatch`, input `tag`):
+      it re-uploads with `--clobber`.
 
 ## Questions?
 
