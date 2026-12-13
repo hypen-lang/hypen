@@ -156,11 +156,24 @@ export type GlobalContext = {
    * throws a `ModuleHttpError` with code `"unavailable"` saying so — a module
    * written for the wasm target never fails with a bare TypeError.
    *
-   * Optional in the type (like `i18n` / `theme`) so hand-built contexts in
-   * existing tests keep compiling; both runtimes always provide it, so
-   * `context.http!.get(…)` / `context.http?.get(…)` are safe.
+   * Optional HERE (like `i18n` / `theme`) so a context built by hand — a
+   * test's fake — needs none. The context a handler receives is a
+   * {@link HandlerContext}, where it is required: `context.http.get(…)`
+   * type-checks as written.
    */
   readonly http?: ModuleHttp;
+};
+
+/**
+ * The context a module's handlers receive: a {@link GlobalContext} with
+ * what the runtimes always provide marked as present — `context.http.get(…)`
+ * needs no `!`. Both runtimes (in-process, and the wasm target's shim) hand
+ * every handler one of these; a `GlobalContext` built by hand may leave
+ * `http` out.
+ */
+export type HandlerContext = GlobalContext & {
+  /** See {@link GlobalContext.http}. Always present in a handler. */
+  readonly http: ModuleHttp;
 };
 
 /** `context.http` of an in-process module: explains itself instead of queueing. */
@@ -182,7 +195,7 @@ const IN_PROCESS_HTTP: ModuleHttp = (() => {
 
 export type LifecycleHandler<T> = (
   state: T,
-  context?: GlobalContext
+  context?: HandlerContext
 ) => void | Promise<void>;
 
 /**
@@ -191,7 +204,7 @@ export type LifecycleHandler<T> = (
 export interface ActionHandlerContext<T, P = unknown> {
   action: ActionContext<P>;
   state: T;
-  context: GlobalContext;
+  context: HandlerContext;
   /** Access to registered data source plugins for mutations */
   dataSources: DataSourceAccessor;
 }
@@ -978,7 +991,7 @@ export class HypenModuleInstance<T extends object = any> {
           sender: action.sender,
         };
 
-        const context: GlobalContext | undefined = this.globalContext
+        const context: HandlerContext | undefined = this.globalContext
           ? this.createGlobalContextAPI()
           : undefined;
         // Handler scope (RFC 001 §2.4): unary device requests still pending
@@ -1324,13 +1337,13 @@ export class HypenModuleInstance<T extends object = any> {
   /**
    * Create the global context API for this module
    */
-  private createGlobalContextAPI(): GlobalContext {
+  private createGlobalContextAPI(): HandlerContext {
     if (!this.globalContext) {
       throw new Error("Global context not available");
     }
 
     const ctx = this.globalContext;
-    const api: GlobalContext = {
+    const api: HandlerContext = {
       getModule: (id: string) => ctx.getModule(id),
       hasModule: (id: string) => ctx.hasModule(id),
       getModuleIds: () => ctx.getModuleIds(),

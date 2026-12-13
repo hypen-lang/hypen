@@ -311,6 +311,7 @@ describe("context.router", () => {
         on: () => () => {},
         router: null,
         device: null as any,
+        http: null as any,
       },
       dataSources: {},
     };
@@ -345,6 +346,7 @@ describe("context.router", () => {
         on: () => () => {},
         router: mockRouter as any,
         device: null as any,
+        http: null as any,
       },
       dataSources: {},
     });

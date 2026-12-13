@@ -127,8 +127,8 @@ describe.skipIf(!hasServerEngine)("context.http in an in-process TypeScript modu
       .onAction("load", ({ state, context }) => {
         state.tried += 1;
         for (const call of [
-          () => context.http!.get("https://api.example.com/", { then: "loaded" }),
-          () => context.http!.send({ url: "https://api.example.com/", body: { a: 1 } }, { then: "loaded" }),
+          () => context.http.get("https://api.example.com/", { then: "loaded" }),
+          () => context.http.send({ url: "https://api.example.com/", body: { a: 1 } }, { then: "loaded" }),
         ]) {
           try {
             call();
@@ -154,3 +154,11 @@ describe.skipIf(!hasServerEngine)("context.http in an in-process TypeScript modu
     }
   });
 });
+
+// Compile-time: a handler's `context.http` is there without `!`, while a
+// context built by hand (a `GlobalContext`) may leave it out.
+import type { GlobalContext, HandlerContext, ModuleHttp } from "../packages/core/src/index";
+type Assert<T extends true> = T;
+export type HandlerHttpIsRequired = Assert<HandlerContext["http"] extends ModuleHttp ? true : false>;
+export type HandBuiltContextMayOmitHttp = Assert<undefined extends GlobalContext["http"] ? true : false>;
+export type HandlerContextIsAGlobalContext = Assert<HandlerContext extends GlobalContext ? true : false>;

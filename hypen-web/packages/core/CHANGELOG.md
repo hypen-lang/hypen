@@ -21,8 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (what an embedder reports), `HttpFailureKind`, and the guard `isHttpCompletion`.
 - `GlobalContext.http` (`ModuleHttp`: `send` / `get`), the author-facing deferred-HTTP API of a
   module built with `hypen build --target wasm`, with `ModuleHttpError` / `isModuleHttpError`.
-  Optional in the type; an in-process module's `context.http` throws `unavailable` (use `fetch` in
-  an async handler there).
+  Handlers receive a `HandlerContext` (a `GlobalContext` whose `http` is required), so
+  `context.http.get(…)` type-checks without `!`; `GlobalContext.http` itself stays optional for
+  contexts built by hand. An in-process module's `context.http` throws `unavailable` (use `fetch`
+  in an async handler there).
 - `@hypen-space/core/http`: the deferred-HTTP grammar and limits (`parseHttpUrl`, `joinHttpUrl`,
   `parseHostPattern`, `hostPatternMatches`, `MAX_HTTP_*`, …) — a generated copy of
   `@hypen-space/module-host`'s `http.ts`, itself a port of the engine's.

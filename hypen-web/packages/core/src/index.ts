@@ -110,6 +110,7 @@ export type {
   ActionContext,
   GlobalContext,
   LifecycleHandler,
+  HandlerContext,
   ActionHandlerContext,
   ActionHandler,
   HypenModuleDefinition,

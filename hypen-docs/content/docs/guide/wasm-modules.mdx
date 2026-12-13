@@ -380,7 +380,7 @@ export default app
   .onAction("refresh", ({ state, context }) => {
     state.status = "loading";
     // Queued, not sent: this returns immediately.
-    context.http!.get("https://api.example.com/forecast/oslo", { then: "loaded" });
+    context.http.get("https://api.example.com/forecast/oslo", { then: "loaded" });
   })
   .onAction("loaded", ({ action, state }) => {
     const response = action.payload;
@@ -411,7 +411,7 @@ export default app
 
 Header names are lowercased. `body` is the text when the bytes are UTF-8 and standard base64 otherwise; `bodyEncoding` says which. Any status is `ok: true`: `ok: false` means there was no response.
 
-A request that cannot be queued makes `send` throw a `ModuleHttpError` (`isModuleHttpError`) with a `code`: `not-granted`, `permission-denied` (a host outside `httpHosts`), `invalid-request` or `limit-exceeded`. Left uncaught it fails the action, and `hypen dev` prints it with the field to change. `context.http` is typed as optional because hand-built contexts in tests may lack it; both runtimes always provide it. In an ordinary in-process TypeScript module it throws `unavailable`: there, make the handler `async` and call `fetch`.
+A request that cannot be queued makes `send` throw a `ModuleHttpError` (`isModuleHttpError`) with a `code`: `not-granted`, `permission-denied` (a host outside `httpHosts`), `invalid-request` or `limit-exceeded`. Left uncaught it fails the action, and `hypen dev` prints it with the field to change. A handler's `context` (`HandlerContext`) always has `http`, so no `!` is needed; only a `GlobalContext` you build by hand, in a test, may leave it out. In an ordinary in-process TypeScript module it throws `unavailable`: there, make the handler `async` and call `fetch`.
 
 The [`wasm-http` example](https://github.com/hypen-lang/hypen/tree/main/examples/wasm-http) is a complete module, the app that hosts it and a local API to fetch from.
 
