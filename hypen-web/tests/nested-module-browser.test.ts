@@ -55,8 +55,13 @@ describe.skipIf(!hasBrowserEngine)("nested modules in the browser orchestrator (
     dom.window.document.body.innerHTML = "";
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     rmSync(copyDir, { recursive: true, force: true });
+    // The browser engine installed its portable helpers into core; put the
+    // suite-wide wasm-node ones (tests/_preload.ts) back. (A query string
+    // makes Bun evaluate the module again.)
+    const reinstall = "../packages/server/src/install-portable.ts?restore-after-nested-module-browser";
+    await import(reinstall);
     for (const [key, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else delete (globalThis as any)[key];

@@ -161,6 +161,13 @@ function ipNetwork(ip: IpAddress): HttpTargetNetwork {
   if (leadingZeros && s[5] === 0) {
     if (s[6] === 0 && s[7] === 1) return "loopback";
     if (s[6] === 0 && s[7] === 0) return "unspecified";
+    // IPv4-compatible (`::a.b.c.d`, deprecated): some stacks still route it
+    // to the address it embeds.
+    return embedded();
+  }
+  // 6to4 (`2002:AABB:CCDD::/48`) carries the IPv4 address of its gateway.
+  if (s[0] === 0x2002) {
+    return ipv4Network([(s[1] ?? 0) >> 8, (s[1] ?? 0) & 0xff, (s[2] ?? 0) >> 8, (s[2] ?? 0) & 0xff]);
   }
   const first = s[0] ?? 0;
   if ((first & 0xffc0) === 0xfe80) return "linkLocal";

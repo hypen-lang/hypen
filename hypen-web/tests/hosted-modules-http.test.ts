@@ -373,6 +373,12 @@ describe("the private-network rule", () => {
     ["http://127.255.255.254/", "loopback"],
     ["http://[::1]/", "loopback"],
     ["http://[::ffff:127.0.0.1]/", "loopback"],
+    ["http://[::127.0.0.1]/", "loopback"],
+    ["http://[::a9fe:a9fe]/", "linkLocal"],
+    ["http://[2002:7f00:1::]/", "loopback"],
+    ["http://[2002:a00:1::1]/", "private"],
+    ["http://[2002:808:808::1]/", "public"],
+    ["http://[::8.8.8.8]/", "public"],
     ["http://[64:ff9b::7f00:1]/", "loopback"],
     ["http://0.0.0.0/", "unspecified"],
     ["http://[::]/", "unspecified"],
@@ -929,5 +935,31 @@ describe.skipIf(skip)("hosted modules: deferred HTTP on a server", () => {
     expect(failures).toHaveLength(1);
     expect(failures[0]!.report?.failures[0]?.cause).toEqual({ code: "httpLimit", limit: 1, per: "module" });
     expect(failures[0]!.hint).toContain("already has 1 requests in flight");
+  });
+});
+
+describe("spellings of an address the URL grammar refuses outright", () => {
+  // The private-network rule classifies what `parseHttpUrl` accepted; these
+  // never get that far, so no second parser can read a loopback out of them.
+  test("numeric, short, hex, octal, dotted-tail, credentialed and encoded hosts", async () => {
+    const { parseHttpUrl } = await import("../packages/core/src/http");
+    for (const url of [
+      "http://2130706433/",
+      "http://127.1/",
+      "http://0x7f.0.0.1/",
+      "http://0x7f000001/",
+      "http://0177.0.0.1/",
+      "http://127.0.0.1./",
+      "http://localhost./",
+      "http://127.0.0.1%2f@example.com/",
+      "http://example.com@127.0.0.1/",
+      "http://%31%32%37.0.0.1/",
+      "http://[::ffff:127.0.0.1%25lo]/",
+      "http://[fe80::1%eth0]/",
+      "http://127.0.0.1\\@example.com/",
+      "http://１２７.0.0.1/",
+    ]) {
+      expect([url, parseHttpUrl(url).ok]).toEqual([url, false]);
+    }
   });
 });
