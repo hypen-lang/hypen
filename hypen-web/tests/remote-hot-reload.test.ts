@@ -176,7 +176,7 @@ describe("RemoteServer hot reload", () => {
     const loaded = await loadDiscoveredComponents(
       await discoverComponents(fixtureDir)
     );
-    server = new RemoteServer().allowUnboundClientActions("any")
+    server = new RemoteServer().allowUnboundClientActions("any").allowClientStateUpdates()
       .module("App", loaded.get("App")!.module as any)
       .source(fixtureDir);
     await server.prepare();

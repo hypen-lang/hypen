@@ -354,6 +354,12 @@ export interface HypenDurableObjectConfig {
    */
   unboundClientActions?: UnboundClientActions;
   /**
+   * Apply `updateState` messages from clients (default `false`): they
+   * replace module state wholesale. Development tooling only. See
+   * `RemoteServer.allowClientStateUpdates`.
+   */
+  clientStateUpdates?: boolean;
+  /**
    * Device Capability Protocol (RFC 001). On by default: any client whose
    * hello offers `device` gets a device plane. `false` opts out — the DO then
    * behaves exactly like a UI-only host. The plane is also off (one warning)
@@ -666,6 +672,7 @@ export abstract class HypenDurableObject {
       app: config.app ?? null,
       syncActions: config.syncActions ?? false,
       unboundClientActions: config.unboundClientActions ?? [],
+      clientStateUpdates: config.clientStateUpdates === true,
       deviceDisabled: !deviceOn,
       deviceMaxRetainedBytes: DO_DEVICE_MAX_RETAINED_BYTES,
       // One Rust broker per device socket; the factory's pool is the

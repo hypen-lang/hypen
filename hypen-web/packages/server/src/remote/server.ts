@@ -228,6 +228,7 @@ export class RemoteServer {
   private _prepared = false;
   private _syncActions: boolean = false;
   private _unboundClientActions: UnboundClientActions = [];
+  private _clientStateUpdates = false;
   /**
    * Device Capability Protocol (RFC 001) opt-out — the plane is on by
    * default. See `disableDevice()`.
@@ -297,6 +298,7 @@ export class RemoteServer {
       get app() { return server._app; },
       get syncActions() { return server._syncActions; },
       get unboundClientActions() { return server._unboundClientActions; },
+      get clientStateUpdates() { return server._clientStateUpdates; },
       get deviceDisabled() { return server._deviceOffReason !== null; },
       get deviceMaxRetainedBytes() { return server._deviceOptions.connectionRetainedBytes; },
       // The Rust device broker, one per device connection; the factory's pool
@@ -619,6 +621,20 @@ export class RemoteServer {
    */
   allowUnboundClientActions(names: UnboundClientActions): this {
     this._unboundClientActions = names === "any" ? "any" : [...names];
+    return this;
+  }
+
+  /**
+   * Apply `updateState` messages from clients (default: refuse them).
+   *
+   * The message replaces module state wholesale — any module of the
+   * session, and with `syncActions()` every other session's too. It exists
+   * for development tools (Hypen Studio's state editor and time travel).
+   * Never enable it on a server that untrusted clients can reach: it lets a
+   * client write state no node on its screen is bound to.
+   */
+  allowClientStateUpdates(allow = true): this {
+    this._clientStateUpdates = allow;
     return this;
   }
 

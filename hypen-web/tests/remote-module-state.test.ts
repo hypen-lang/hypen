@@ -86,7 +86,7 @@ describe("per-module state streaming", () => {
     app.clear?.();
     writeRoutedApp();
     const loaded = await loadDiscoveredComponents(await discoverComponents(fixtureDir));
-    server = new RemoteServer().allowUnboundClientActions("any").module("App", loaded.get("App")!.module as any).source(fixtureDir);
+    server = new RemoteServer().allowUnboundClientActions("any").allowClientStateUpdates().module("App", loaded.get("App")!.module as any).source(fixtureDir);
     await server.prepare();
   });
 

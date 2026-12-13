@@ -211,7 +211,7 @@ describe("RemoteServer subscribeState", () => {
   });
 
   test("re-renders when subscribed client sends updateState (time-travel)", async () => {
-    server = new RemoteServer().allowUnboundClientActions("any")
+    server = new RemoteServer().allowUnboundClientActions("any").allowClientStateUpdates()
       .module("Counter", createCounterModule())
       .ui(UI);
 
@@ -260,7 +260,7 @@ describe("RemoteServer syncActions + updateState", () => {
   });
 
   test("updateState syncs to other clients when syncActions is enabled", async () => {
-    server = new RemoteServer().allowUnboundClientActions("any")
+    server = new RemoteServer().allowUnboundClientActions("any").allowClientStateUpdates()
       .module("Counter", createCounterModule())
       .ui(UI)
       .syncActions();

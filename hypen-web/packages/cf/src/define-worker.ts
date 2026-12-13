@@ -80,6 +80,8 @@ export interface DefineHypenWorkerOptions {
    * none; `router.*` is always accepted). See `HypenDOConfig`.
    */
   unboundClientActions?: UnboundClientActions;
+  /** Apply clients' `updateState` messages (default `false`; development tooling only). See `HypenDOConfig`. */
+  clientStateUpdates?: boolean;
   /**
    * Device Capability Protocol (RFC 001). On by default — the broker is the
    * Rust one in the `wasm` glue passed below, wired automatically. `false`
@@ -174,6 +176,7 @@ export function defineHypenWorker(opts: DefineHypenWorkerOptions): WorkerExports
     ...(opts.unboundClientActions !== undefined
       ? { unboundClientActions: opts.unboundClientActions }
       : {}),
+    ...(opts.clientStateUpdates !== undefined ? { clientStateUpdates: opts.clientStateUpdates } : {}),
     ...(opts.device !== undefined ? { device: opts.device } : {}),
     // The device broker is the Rust one in the same web-target wasm glue
     // (built with `js,device-broker`) — supplied automatically. A glue

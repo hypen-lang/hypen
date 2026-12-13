@@ -57,7 +57,7 @@ URLs are parsed once, by the engine, with a strict grammar (ASCII only, no `user
 
 ## Client actions are authorized
 
-Independent of hosted modules, a Remote UI server treats its clients as untrusted: a client action runs only when it is addressed to a live node that declares it (`.onClick(@actions.x)`, `.bind(...)`). A client cannot dispatch to a module's handler by name, write an arbitrary state path, or reach a hosted module through an action no node on its screen carries. See [Client actions](/docs/servers/typescript#client-actions).
+Independent of hosted modules, a Remote UI server treats its clients as untrusted: a client action runs only when it is addressed to a live node that declares it (`.onClick(@actions.x)`, `.bind(...)`). A client cannot dispatch to a module's handler by name, write an arbitrary state path, or reach a hosted module through an action no node on its screen carries. The `updateState` message, with which a development tool (Hypen Studio's state editor) replaces module state, is refused unless the server opted in with `allowClientStateUpdates()`: never enable that on a server untrusted clients can reach. Module state is readable by its own session's client (`subscribeState`), so keep secrets out of it. See [Client actions](/docs/servers/typescript#client-actions).
 
 ## What is not protected
 

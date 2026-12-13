@@ -197,6 +197,14 @@ export interface SessionHost {
    */
   readonly unboundClientActions?: UnboundClientActions;
   /**
+   * Whether a client's `updateState` message is applied. Default `false`:
+   * the message replaces module state wholesale, on this session and — with
+   * `syncActions` — on its peers, so honouring it lets any client write any
+   * state. A development tool (Hypen Studio's state editor and time travel)
+   * needs it; a server that faces untrusted clients must leave it off.
+   */
+  readonly clientStateUpdates?: boolean;
+  /**
    * Opt-out of the Device Capability Protocol (RFC 001). The device plane is
    * on by default: any client whose hello offers `device` gets one, provided
    * the host supplies a `deviceBrokerFactory`. `true` makes the host behave
@@ -448,6 +456,8 @@ export class RemoteSession {
    * route is visited — and are carried into every later snapshot meanwhile.
    */
   private _restoreModules = new Map<string, unknown>();
+  /** A refused `updateState` was already logged for this session. */
+  private _stateUpdateRefused = false;
   /** Tree of the previous incarnation (restored snapshot) for id re-targeting. */
   private _previousTree: SnapshotTree | null = null;
   private _previousTreeUntil = 0;
@@ -1179,6 +1189,19 @@ export class RemoteSession {
         case "updateState": {
           if (!this._helloReceived) {
             log.warn(`Session ${this.id}: updateState before hello — rejected`);
+            break;
+          }
+          // Untrusted like every wire input, and far stronger than an
+          // action: it writes state directly. Only a host that asked for it
+          // (a development server) applies it.
+          if (this.host.clientStateUpdates !== true) {
+            if (!this._stateUpdateRefused) {
+              this._stateUpdateRefused = true;
+              log.warn(
+                `Session ${this.id}: updateState refused — clients may not write module state on this server ` +
+                  "(a development tool needs `RemoteServer.allowClientStateUpdates()`)"
+              );
+            }
             break;
           }
           const stateMsg = msg as UpdateStateMessage;
