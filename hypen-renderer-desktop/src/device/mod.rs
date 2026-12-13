@@ -108,6 +108,24 @@ pub const IMPLEMENTED: &[&str] = &[
     "permission.request",
 ];
 
+/// Capabilities [`DeviceConfig::pregrant`] may cover. Kept to those whose
+/// activity stays visible to the user for as long as it runs.
+pub const PREGRANTABLE: &[&str] = &["mic.record"];
+
+/// True for `scheme://host[:port]` origins that name this machine.
+fn is_loopback_origin(origin: &str) -> bool {
+    let Some((_, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = match authority.strip_prefix('[') {
+        // `[::1]:port`
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
 /// Download credit window: at most this many bytes are granted ahead of what
 /// has reached the destination file (§2.4: ≤ 256 KiB).
 const DOWNLOAD_WINDOW: u64 = 256 * 1024;
@@ -126,6 +144,9 @@ pub struct DeviceConfig {
     pub ui: Arc<dyn DeviceUi>,
     /// The capture hardware; `None` backends are not advertised.
     pub hardware: Hardware,
+    /// Capabilities the embedding app has already taken consent for (see
+    /// [`DeviceConfig::pregrant`]).
+    pub pregranted: Vec<String>,
 }
 
 impl std::fmt::Debug for DeviceConfig {
@@ -157,6 +178,7 @@ impl DeviceConfig {
             options: HostOptions::default(),
             ui: Arc::new(HeadlessUi),
             hardware: Hardware::default(),
+            pregranted: Vec::new(),
         }
     }
 
@@ -164,6 +186,28 @@ impl DeviceConfig {
     pub fn with_capture(mut self, ui: Arc<dyn DeviceUi>, hardware: Hardware) -> Self {
         self.ui = ui;
         self.hardware = hardware;
+        self
+    }
+
+    /// Skip the host's own consent dialog for `capabilities`: the embedding
+    /// app vouches that its user has agreed, once, to this use.
+    ///
+    /// This is for an app that ships the renderer as its own window onto its
+    /// own local server (the binary *is* the app), where a dialog naming the
+    /// "origin" on every use protects nobody. It is deliberately narrow:
+    ///
+    /// - it applies only when the connection is to a loopback origin
+    ///   (`localhost`, `127.0.0.1`, `[::1]`); a remote server is prompted as
+    ///   usual whatever this says;
+    /// - only [`PREGRANTABLE`] capabilities are honoured (`mic.record`);
+    /// - the operating system's own permission prompt and the activity
+    ///   indicator (with its Stop) are untouched.
+    pub fn pregrant(mut self, capabilities: &[&str]) -> Self {
+        self.pregranted = capabilities
+            .iter()
+            .filter(|c| PREGRANTABLE.contains(c))
+            .map(|s| s.to_string())
+            .collect();
         self
     }
 
@@ -276,6 +320,8 @@ pub(crate) struct DesktopDevice {
     grants: HashMap<(String, String), Instant>,
     /// Consent for non-authenticated origins: this connection only.
     connection_grants: HashSet<(String, String)>,
+    /// Capabilities the embedding app took consent for ([`DeviceConfig::pregrant`]).
+    pregranted: HashSet<String>,
     /// Refusal / dismissal cooldowns per (origin, capability).
     cooldowns: HashMap<(String, String), Instant>,
     /// Keys the opaque Bluetooth device ids.
@@ -302,6 +348,7 @@ impl DesktopDevice {
             next_token: 0,
             grants: HashMap::new(),
             connection_grants: HashSet::new(),
+            pregranted: config.pregranted.iter().cloned().collect(),
             cooldowns: HashMap::new(),
             id_secret: if config.hardware.bluetooth.is_some() {
                 ble::install_secret()
@@ -923,6 +970,14 @@ impl DesktopDevice {
     }
 }
 
+impl DesktopDevice {
+    /// The embedding app took consent for `capability` and the server is
+    /// this machine: the host's own consent dialog is skipped.
+    pub(crate) fn is_pregranted(&self, capability: &str) -> bool {
+        self.pregranted.contains(capability) && is_loopback_origin(&self.origin)
+    }
+}
+
 impl Drop for DesktopDevice {
     fn drop(&mut self) {
         for (_, op) in self.ops.drain() {
@@ -969,3 +1024,18 @@ pub fn origin_of(url: &str) -> String {
 mod capture_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod loopback_tests {
+    use super::is_loopback_origin;
+
+    #[test]
+    fn only_this_machine_counts_as_loopback() {
+        for origin in ["ws://localhost:3000", "ws://127.0.0.1:4321", "ws://[::1]:8080", "wss://LOCALHOST"] {
+            assert!(is_loopback_origin(origin), "{origin}");
+        }
+        for origin in ["wss://example.com", "ws://localhost.evil.com:80", "ws://127.0.0.1.evil.com", "ws://10.0.0.5:3000", "", "localhost"] {
+            assert!(!is_loopback_origin(origin), "{origin}");
+        }
+    }
+}

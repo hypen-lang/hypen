@@ -888,6 +888,20 @@ impl DesktopDevice {
                 {
                     return self.fail_op(id, code, detail);
                 }
+                // Consent taken by the embedding app (`DeviceConfig::pregrant`):
+                // go on as if Continue had been pressed. The OS prompt and
+                // the recording indicator still happen.
+                if self.is_pregranted("mic.record") {
+                    let ask = permission == PermissionState::Prompt;
+                    let Some(op) = self.mic_op(id) else { return };
+                    if ask {
+                        op.phase = MicPhase::AskingPermission;
+                        self.ask_permission(id, Permission::Microphone);
+                    } else {
+                        self.begin_recording(id);
+                    }
+                    return;
+                }
                 let Some(op) = self.mic_op(id) else { return };
                 let format = op.format;
                 let max_bytes = op.max_bytes;

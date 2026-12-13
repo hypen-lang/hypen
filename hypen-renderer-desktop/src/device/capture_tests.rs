@@ -1218,6 +1218,35 @@ fn start_recording(rig: &mut Rig, id: u32, params: Value) -> SurfaceId {
 }
 
 #[test]
+fn a_pregranted_mic_on_loopback_skips_the_consent_dialog_but_not_the_indicator() {
+    let f = Fakes::new();
+    let config = f.config().pregrant(&["mic.record", "camera.capture"]);
+    assert_eq!(config.pregranted, ["mic.record"], "only pregrantable capabilities are kept");
+    let mut rig = Rig::with_config(f, config, "ws://127.0.0.1:4321");
+    rig.send(&request(2, "mic.record", 262_144, mic_params(16_000, 1, None)));
+    rig.wait("recording indicator", |r| {
+        r.f.ui.indicator(IndicatorKind::Microphone).is_some()
+    });
+    assert!(rig.f.ui.consent().is_none(), "no consent dialog was shown");
+    let indicator = rig.f.ui.indicator(IndicatorKind::Microphone).unwrap();
+    rig.wait("pcm bytes", |r| r.frames.iter().map(|(_, p)| p.len()).sum::<usize>() > 2_000);
+    rig.f.ui.act(indicator, UiAction::Stop);
+    let t = rig.wait_terminal(2);
+    assert!(t.get("result").is_some(), "{t}");
+    assert_eq!(rig.f.mic.live.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_pregrant_does_not_cover_a_remote_origin() {
+    let f = Fakes::new();
+    let config = f.config().pregrant(&["mic.record"]);
+    let mut rig = Rig::with_config(f, config, "wss://example.com");
+    rig.send(&request(2, "mic.record", 262_144, mic_params(16_000, 1, None)));
+    rig.wait("consent dialog", |r| r.f.ui.consent().is_some());
+    assert_eq!(rig.f.mic.started.load(Ordering::SeqCst), 0, "nothing records before consent");
+}
+
+#[test]
 fn mic_records_pcm16_under_a_visible_indicator_until_stop() {
     let mut rig = Rig::new(Fakes::new());
     let indicator = start_recording(&mut rig, 2, mic_params(16_000, 1, None));
