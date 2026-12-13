@@ -94,6 +94,7 @@ export {
   loadWasmModules,
   loadWasmPackage,
   classifyWasm,
+  HOSTED_FEATURES,
   HostedModuleSetupError,
   isHostedModuleSetupError,
   formatHostedModuleSetupError,

@@ -438,7 +438,7 @@ describe.skipIf(skip)("a package is self-contained: point at its root", () => {
     expect(error).toBeInstanceOf(HostedModuleSetupError);
     expect((error as HostedModuleSetupError).code).toBe("UNKNOWN_GRANT_TARGET");
     expect((error as HostedModuleSetupError).message).toContain(
-      `Hosted module "Mirror" is granted reads on "counter", which here means "nowhere", but the app has no module "nowhere"`
+      `Hosted module "Mirror" of ./pkg is granted reads on "counter", which here means "nowhere", but the app has no module "nowhere"`
     );
   });
 

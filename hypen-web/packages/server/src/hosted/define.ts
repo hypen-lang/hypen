@@ -1,9 +1,18 @@
 /**
- * Declaring hosted modules: `wasmModule()` for one component, and
- * `loadWasmModules()` for the output of `hypen build --target wasm`
- * (`app.json` + `<Name>.wasm` + `<Name>.hypen`).
+ * Declaring hosted modules. Two documented entry points:
  *
- * Both are cheap and synchronous-ish: they validate what can be validated
+ * - `loadWasmPackage(from, { grants })` — a module package (what
+ *   `hypen build --target wasm` / `hypen pack` produce and `hypen add`
+ *   installs): every module and template-only component of it, integrity
+ *   verified, names namespaced, grants decided by the app.
+ * - `wasmModule({ name, component, template, grants })` — one component by
+ *   hand.
+ *
+ * `wasmModule({ from })` / `wasmModuleFromManifest()` (one module of a
+ * package) and `loadWasmModules()` (the `app.json` of an app's own
+ * `dist/wasm`, grants taken from that file) are conveniences over the two.
+ *
+ * All are cheap and synchronous: they validate what can be validated
  * without running anything (the name, that the files exist, that the
  * `.wasm` is a Component) and return plain definitions. The expensive part
  * — transpiling the component — happens once, in `RemoteServer.prepare()`.
@@ -19,11 +28,13 @@ import type {
   HostedStorageGrant,
 } from "@hypen-space/core/hosted-module";
 import { formatHostPattern, parseHostPattern } from "@hypen-space/core/http";
+import { BUILT_IN_PRIMITIVES } from "../discovery.js";
 import { HostedModuleSetupError, type HostedModuleSetupCode } from "./errors.js";
 import {
   ModulePackageError,
   assertNoDrift,
   installedNameOf,
+  ownEntry,
   locateModulePackage,
   moduleAliases,
   packageDrift,
@@ -109,6 +120,80 @@ export interface WasmModuleOptions {
    * (an internal module of a namespaced package). Set by tooling.
    */
   label?: string;
+  /** The module package it comes from, for diagnostics. Set by tooling. */
+  packageLabel?: string;
+}
+
+const WASM_MODULE_OPTIONS: readonly string[] = [
+  "name", "component", "from", "template", "ui", "grants", "config", "persist", "baseDir",
+  "declaredAt", "grantsAt", "label", "packageLabel",
+];
+
+/**
+ * What this version of `@hypen-space/server` understands of hosted modules,
+ * as stable feature ids. Tooling that may be newer than the server a project
+ * has installed (`@hypen-space/cli`) checks it before passing an option the
+ * server might not know:
+ *
+ * - `"wasm-modules"`: `wasmModule()`, `RemoteServer.wasmModules()`
+ * - `"packages"`: `loadWasmPackage()`, `wasmModule({ from })`, `hypen.lock.json`
+ * - `"aliases"`: `grants.aliases`, `loadWasmPackage({ as, map, namespace })`
+ * - `"http-hosts"`: `grants.httpHosts`
+ * - `"deferred-http"`: `hypen:http/deferred` performed by the server
+ * - `"module-output"`: `hostedModules({ onModuleOutput })`
+ * - `"resume-state"`: a hosted module's state survives a session resume and a dev reload
+ * - `"builtin-name-check"`: a hosted module named like a built-in element is refused
+ *
+ * An id is never removed or redefined; new capabilities add new ids.
+ */
+export const HOSTED_FEATURES: readonly string[] = Object.freeze([
+  "wasm-modules",
+  "packages",
+  "aliases",
+  "http-hosts",
+  "deferred-http",
+  "module-output",
+  "resume-state",
+  "builtin-name-check",
+]);
+
+/**
+ * `key` is not something this version understands. The caller may be newer
+ * tooling (the CLI ships separately from the server a project installs), so
+ * the message names the key and says so, instead of a bare "unknown".
+ */
+function unknownKey(key: string, where: string, known: readonly string[], module: string | undefined): HostedModuleSetupError {
+  return new HostedModuleSetupError(
+    `${where} has the key \`${key}\`, which this version of @hypen-space/server does not know ` +
+      `(it knows: ${known.join(", ")}).`,
+    {
+      code: "INVALID_OPTIONS",
+      ...(module !== undefined ? { module } : {}),
+      field: `${where}.${key}`,
+      hint:
+        `if \`${key}\` comes from a newer @hypen-space/cli (or newer docs), update @hypen-space/server to match ` +
+        `@hypen-space/cli; if it is a typo, fix or remove it`,
+    }
+  );
+}
+
+function assertKnownKeys(value: object, where: string, known: readonly string[], module?: string): void {
+  for (const key of Object.keys(value)) {
+    if (!known.includes(key)) throw unknownKey(key, where, known, module);
+  }
+}
+
+/**
+ * Elements the engine and the renderers handle themselves. The engine never
+ * asks the component resolver for a primitive, and the structural names are
+ * consumed by its control flow, so a module or component with one of these
+ * names would be silently shadowed.
+ */
+const STRUCTURAL_ELEMENTS: readonly string[] = ["ForEach", "When", "If", "Case", "Else", "Fallback", "Router", "Route", "Link"];
+
+/** The built-in element `name` would be shadowed by, if any. */
+export function builtInElementNamed(name: string): string | undefined {
+  return BUILT_IN_PRIMITIVES.has(name) || STRUCTURAL_ELEMENTS.includes(name) ? name : undefined;
 }
 
 /** What the first eight bytes of a file say it is. */
@@ -175,6 +260,8 @@ function assertName(name: unknown, declaredAt: string): asserts name is string {
         ? `"${name}" contains ":" (the engine's scope separator)`
         : name.toLowerCase().startsWith("__hypen_")
           ? `"${name}" uses the reserved "__hypen_" prefix`
+          : name.toLowerCase() === "__proto__"
+            ? `"${name}" is a reserved name`
           : !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
             ? `"${name}" is not a component name (letters, digits and "_", not starting with a digit)`
             : null;
@@ -210,16 +297,7 @@ function normalizeGrants(grants: WasmModuleGrants | undefined, grantsAt: string,
     });
   }
   const known = ["reads", "dispatches", "storage", "http", "httpHosts", "aliases"];
-  for (const key of Object.keys(grants ?? {})) {
-    if (!known.includes(key)) {
-      throw new HostedModuleSetupError(`Unknown grant "${key}" (expected reads, dispatches, storage, http, httpHosts or aliases).`, {
-        code: "INVALID_OPTIONS",
-        module,
-        field: `${grantsAt}.${key}`,
-        hint: `remove "${key}"`,
-      });
-    }
-  }
+  assertKnownKeys(grants ?? {}, grantsAt, known, module);
   const scopes = (key: "reads" | "dispatches"): string[] => [
     ...new Set(stringList(grants?.[key], `${grantsAt}.${key}`, module).map((n) => n.toLowerCase())),
   ];
@@ -295,7 +373,7 @@ function normalizeAliases(
       hint: `e.g. { Cart: "Basket" }`,
     });
   }
-  const aliases: Record<string, string> = {};
+  const aliases = Object.create(null) as Record<string, string>;
   for (const [name, target] of Object.entries(raw as Record<string, string>)) {
     const field = `${at}.${name}`;
     const nameProblem = scopeProblem(name);
@@ -373,6 +451,36 @@ function normalizeHttpHosts(raw: unknown, http: boolean, grantsAt: string, modul
   return hosts;
 }
 
+/**
+ * A module or component named like a built-in element never renders: the
+ * engine resolves the built-in first. Refuse it where it is declared.
+ *
+ * @throws {HostedModuleSetupError} `BUILTIN_NAME`
+ */
+function assertNotBuiltIn(
+  name: string,
+  where: { kind: "module" | "component"; declaredAt: string; from?: string; original?: string }
+): void {
+  const builtIn = builtInElementNamed(name);
+  if (builtIn === undefined) return;
+  const what = where.kind === "module" ? "module" : "component";
+  const inPackage = where.from !== undefined;
+  throw new HostedModuleSetupError(
+    (inPackage
+      ? `${where.from}: its ${what} "${where.original ?? name}" would be installed as "${name}", the name of the built-in ${builtIn} element. `
+      : `Hosted module "${name}" has the name of the built-in ${builtIn} element. `) +
+      `The built-in takes precedence: \`${name} {}\` would render it, never this ${what}.`,
+    {
+      code: "BUILTIN_NAME",
+      module: where.original ?? name,
+      field: where.declaredAt,
+      hint: inPackage
+        ? `install it under another name — \`as: { ${where.original ?? name}: "My${name}" }\` (\`hypen add ${where.from} --as ${where.original ?? name}=My${name}\`) — or rename the export in the package`
+        : `rename it (e.g. "My${name}")`,
+    }
+  );
+}
+
 function componentSource(
   component: WasmModuleOptions["component"],
   baseDir: string,
@@ -441,18 +549,23 @@ export function wasmModule(options: WasmModuleOptions): HostedModuleDefinition {
       hint: 'e.g. wasmModule({ name: "Pricing", component: "./pricing.wasm" })',
     });
   }
+  assertKnownKeys(options, "wasmModule()", WASM_MODULE_OPTIONS, typeof options.name === "string" ? options.name : undefined);
   if (options.from !== undefined) return moduleFromPackage(options);
   const label = typeof options.name === "string" && options.name ? options.name : "?";
   const declaredAt = options.declaredAt ?? `wasmModule({ name: "${label}" })`;
   assertName(options.name, declaredAt);
   const name = options.name;
+  assertNotBuiltIn(name, { kind: "module", declaredAt, from: options.packageLabel });
+  // In messages: the name people know it by (a package's internal module is
+  // registered under a namespaced one).
+  const said = typeof options.label === "string" && options.label !== "" ? options.label : name;
   const grantsAt = options.grantsAt ?? `${declaredAt}.grants`;
   const baseDir = resolve(options.baseDir ?? process.cwd());
 
   const component = componentSource(
     options.component as Uint8Array | string | URL,
     baseDir,
-    name,
+    said,
     `${declaredAt}.component`
   );
 
@@ -460,21 +573,21 @@ export function wasmModule(options: WasmModuleOptions): HostedModuleDefinition {
   let templatePath: string | undefined;
   if (options.template !== undefined && options.ui !== undefined) {
     throw new HostedModuleSetupError(
-      `Hosted module "${name}" has both \`template\` (a path) and \`ui\` (inline source).`,
-      { code: "INVALID_OPTIONS", module: name, field: `${declaredAt}.template`, hint: "keep one of them" }
+      `Hosted module "${said}" has both \`template\` (a path) and \`ui\` (inline source).`,
+      { code: "INVALID_OPTIONS", module: said, field: `${declaredAt}.template`, hint: "keep one of them" }
     );
   }
   if (options.template !== undefined) {
     templatePath = resolve(baseDir, options.template);
     if (!existsSync(templatePath) || !statSync(templatePath).isFile()) {
       throw new HostedModuleSetupError(
-        `The template of hosted module "${name}" was not found: ${templatePath}`,
+        `The template of hosted module "${said}" was not found: ${templatePath}`,
         {
           code: "TEMPLATE_MISSING",
-          module: name,
+          module: said,
           file: templatePath,
           field: `${declaredAt}.template`,
-          hint: `create ${name}.hypen there, or fix the path — relative paths resolve against the project root`,
+          hint: `create ${said}.hypen there, or fix the path — relative paths resolve against the project root`,
         }
       );
     }
@@ -487,9 +600,9 @@ export function wasmModule(options: WasmModuleOptions): HostedModuleDefinition {
   try {
     config = JSON.parse(JSON.stringify(config));
   } catch (cause) {
-    throw new HostedModuleSetupError(`The config of hosted module "${name}" is not JSON-serialisable.`, {
+    throw new HostedModuleSetupError(`The config of hosted module "${said}" is not JSON-serialisable.`, {
       code: "INVALID_OPTIONS",
-      module: name,
+      module: said,
       field: `${declaredAt}.config`,
       cause,
     });
@@ -505,12 +618,13 @@ export function wasmModule(options: WasmModuleOptions): HostedModuleDefinition {
     handlers: { onAction: new Map() },
     hosted: {
       component,
-      grants: normalizeGrants(options.grants, grantsAt, name),
+      grants: normalizeGrants(options.grants, grantsAt, said),
       config,
       ...(templatePath !== undefined ? { templatePath } : {}),
       declaredAt,
       grantsAt,
       ...(typeof options.label === "string" && options.label !== "" && options.label !== name ? { label: options.label } : {}),
+      ...(typeof options.packageLabel === "string" && options.packageLabel !== "" ? { package: options.packageLabel } : {}),
     },
   };
 }
@@ -588,6 +702,8 @@ export interface LoadWasmPackageOptions {
   checkLock?: boolean;
 }
 
+const LOAD_PACKAGE_OPTIONS: readonly string[] = ["grants", "only", "config", "as", "map", "namespace", "baseDir", "checkLock"];
+
 /** What {@link loadWasmPackage} read. */
 export interface LoadedWasmPackage {
   /** The package's manifest (name, version, entry, exports, requests). */
@@ -616,7 +732,7 @@ function resolvePackage(from: string, baseDir: string, checkLock: boolean | unde
   const located = locateModulePackage(from, baseDir);
   const pkg = readModulePackage(located.manifestPath);
   if (checkLock !== false) {
-    const locked = readModuleLock(baseDir)[from];
+    const locked = ownEntry(readModuleLock(baseDir), from);
     if (locked !== undefined) assertNoDrift(from, pkg, packageDrift(pkg, locked, names));
     else if (checkLock === true) {
       throw new ModulePackageError(`${from} is not recorded in ${baseDir}/hypen.lock.json.`, {
@@ -650,6 +766,7 @@ function resolvePackage(from: string, baseDir: string, checkLock: boolean | unde
  *   everything `wasmModule()` throws.
  */
 export function loadWasmPackage(from: string, options: LoadWasmPackageOptions = {}): LoadedWasmPackage {
+  assertKnownKeys(options, "loadWasmPackage() options", LOAD_PACKAGE_OPTIONS);
   const baseDir = resolve(options.baseDir ?? process.cwd());
   let pkg: ResolvedPackage;
   try {
@@ -681,6 +798,16 @@ export function loadWasmPackage(from: string, options: LoadWasmPackageOptions = 
   }
   // `installedNameOf` cannot miss: `naming` covers every name of the manifest.
   const installed = (name: string): string => installedNameOf(naming, name)?.installed ?? name;
+  // Before anything is read or built: a name the built-in would shadow.
+  for (const entry of naming.names) {
+    if (!picked(entry.name)) continue;
+    assertNotBuiltIn(entry.installed, {
+      kind: pkg.modules.some((m) => m.name === entry.name) ? "module" : "component",
+      declaredAt: `${at} ${entry.name}`,
+      from,
+      original: entry.name,
+    });
+  }
   const install = (name: string, path: string): { text: string; renamed: boolean } => {
     const text = readFileSync(path, "utf8").trim();
     const renamed = renameTemplateComponents(text, naming.renames, { module: name, file: path });
@@ -692,14 +819,14 @@ export function loadWasmPackage(from: string, options: LoadWasmPackageOptions = 
     modules: pkg.modules
       .filter((m) => picked(m.name))
       .map((m) => {
-        const given = options.grants?.[m.name];
+        const given = ownEntry(options.grants, m.name);
         let aliases: Record<string, string>;
         try {
           aliases = moduleAliases(
             naming,
             m.name,
             { reads: [...(given?.reads ?? [])], dispatches: [...(given?.dispatches ?? [])] },
-            options.map?.[m.name],
+            ownEntry(options.map, m.name),
             from
           );
         } catch (err) {
@@ -714,7 +841,8 @@ export function loadWasmPackage(from: string, options: LoadWasmPackageOptions = 
           // watches it); a rewritten one is passed as source.
           ...(template === undefined ? {} : template.renamed ? { ui: template.text } : { template: m.templatePath }),
           grants: { ...given, aliases: { ...given?.aliases, ...aliases } },
-          config: options.config?.[m.name],
+          config: ownEntry(options.config, m.name),
+          packageLabel: from,
           declaredAt: `${at} ${m.name}`,
           grantsAt: `${at}.grants.${m.name}`,
         });
@@ -765,6 +893,7 @@ function moduleFromPackage(options: WasmModuleOptions): HostedModuleDefinition {
     persist: options.persist,
     declaredAt: at,
     grantsAt: options.grantsAt ?? `${at}.grants`,
+    packageLabel: from,
   });
 }
 
@@ -809,26 +938,6 @@ export interface LoadWasmModulesOptions {
   only?: readonly string[];
   /** Per-module `init` config, by module name. */
   config?: Readonly<Record<string, unknown>>;
-  /**
-   * Install an EXPORTED name under another name: `{ Checkout: "Shop" }`
-   * makes the app's templates say `Shop {}`. Internal names never need it —
-   * they are namespaced.
-   */
-  as?: Readonly<Record<string, string>>;
-  /**
-   * Point a name a module expects the APP to provide at one of the app's
-   * modules, per package module: `{ Pricing: { Cart: "Basket" } }` — where
-   * Pricing's code reads / dispatches to `Cart`, it reaches the app's
-   * `Basket`. The name must be granted to the module (`grants`) and must
-   * not be a module of the package itself.
-   */
-  map?: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  /**
-   * The namespace the package's internal names are installed under.
-   * Default: derived from the manifest's name (`@acme/checkout` →
-   * `AcmeCheckout`). Only needed when two packages derive the same one.
-   */
-  namespace?: string;
 }
 
 /**
@@ -925,7 +1034,7 @@ export function loadWasmModules(source: string | URL, options: LoadWasmModulesOp
           http: module.http,
           httpHosts: module.httpHosts,
         },
-        config: options.config?.[module.name],
+        config: ownEntry(options.config, module.name),
         baseDir: dir,
         declaredAt: label,
         grantsAt: label,

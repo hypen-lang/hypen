@@ -30,8 +30,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { formatHostPattern, parseHostPattern } from "./http-grammar.js";
 
 /** The manifest's file name inside a package directory. */
@@ -296,11 +296,24 @@ export function unionGrant(a: CapabilitySet, b: CapabilitySet): ModuleGrant {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/**
+ * An empty record keyed by names that come from outside (module names,
+ * package names): no prototype, so `constructor` / `toString` are absent
+ * until written and `__proto__` is an ordinary key.
+ */
+const dict = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
+
+/** `record[key]` when it is the record's OWN property (never an inherited `constructor`, `toString`, …). */
+export function ownEntry<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return record !== undefined && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
 /** Why `raw` cannot name a module, or `null` when it can. */
 export function moduleNameProblem(raw: unknown): string | null {
   if (typeof raw !== "string" || raw === "") return "a name must be a non-empty string";
   if (raw.includes(":")) return `"${raw}" contains ":" (the engine's scope separator)`;
   if (raw.toLowerCase().startsWith("__hypen_")) return `"${raw}" uses the reserved "__hypen_" prefix`;
+  if (raw.toLowerCase() === "__proto__") return `"${raw}" is a reserved name`;
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(raw)) {
     return `"${raw}" is not a component name (letters, digits and "_", not starting with a digit)`;
   }
@@ -537,7 +550,7 @@ export function parsePackageManifest(raw: unknown, file: string): PackageManifes
       throw invalid(file, {
         field: `${at}.requests.${unknown}`,
         message: `${at}.requests has an unknown capability "${unknown}"`,
-        hint: "this package asks for something this version of Hypen does not know: update @hypen-space/cli, or do not install it",
+        hint: `this package asks for something this version of Hypen does not know ("${unknown}"): update @hypen-space/cli and @hypen-space/server to the same, newer version — or do not install it`,
       });
     }
     const requests = parseCapabilitySet(requestsRaw, `${at}.requests`);
@@ -655,6 +668,23 @@ export interface ResolvedPackage {
 
 const isFile = (path: string): boolean => existsSync(path) && statSync(path).isFile();
 
+/**
+ * `path` (an existing file reached through a manifest entry) must really be
+ * inside the package: a symlink in the package that leads out of it would
+ * otherwise hand any file of the machine to the app as a template.
+ */
+function assertInsidePackage(path: string, dir: string, field: string, file: string): void {
+  const root = realpathSync(dir);
+  const real = realpathSync(path);
+  if (real === root || real.startsWith(root.endsWith(sep) ? root : root + sep)) return;
+  throw new ModulePackageError(`${file}: ${field} resolves to a file outside the manifest's directory (${real}).`, {
+    code: "MANIFEST_PATH_ESCAPES",
+    file,
+    field,
+    hint: "a package's files live next to its manifest; this package is malformed (or hostile) — do not install it",
+  });
+}
+
 function wasmKind(bytes: Uint8Array): "component" | "core-module" | "empty" | "not-wasm" {
   if (bytes.length === 0) return "empty";
   const magic = [0x00, 0x61, 0x73, 0x6d];
@@ -704,6 +734,7 @@ export function readModulePackage(manifestPath: string): ResolvedPackage {
   const modules = manifest.modules.map((module, i): ResolvedPackageModule => {
     const componentPath = join(dir, module.component);
     if (!isFile(componentPath)) throw missing(componentPath, `modules[${i}].component`, module.name, "component");
+    assertInsidePackage(componentPath, dir, `modules[${i}].component`, file);
     const bytes = readFileSync(componentPath);
     const kind = wasmKind(bytes);
     if (kind !== "component") {
@@ -736,12 +767,14 @@ export function readModulePackage(manifestPath: string): ResolvedPackage {
     if (module.template !== undefined) {
       templatePath = join(dir, module.template);
       if (!isFile(templatePath)) throw missing(templatePath, `modules[${i}].template`, module.name, "template");
+      assertInsidePackage(templatePath, dir, `modules[${i}].template`, file);
     }
     return { ...module, componentPath, templatePath, size: bytes.length };
   });
   const components = manifest.components.map((component, i): ResolvedPackageComponent => {
     const templatePath = join(dir, component.template);
     if (!isFile(templatePath)) throw missing(templatePath, `components[${i}].template`, component.name, "template");
+    assertInsidePackage(templatePath, dir, `components[${i}].template`, file);
     return { ...component, templatePath };
   });
   return { manifest, manifestPath: file, dir, modules, components };
@@ -969,7 +1002,7 @@ export function planPackageNames(manifest: PackageManifest, options: PackageNami
     }
     seen.set(entry.installed.toLowerCase(), entry);
   }
-  const renames: Record<string, string> = {};
+  const renames = dict<string>();
   for (const entry of names) if (entry.installed !== entry.name) renames[entry.name] = entry.installed;
   return { namespace, names, renames };
 }
@@ -1030,7 +1063,7 @@ export function moduleAliases(
     const problem = moduleNameProblem(target);
     if (problem !== null) throw bad(`cannot map "${name}" of ${module}: ${problem}`, name, `e.g. "${name}": "Basket"`);
   }
-  const aliases: Record<string, string> = {};
+  const aliases = dict<string>();
   for (const list of [access.reads, access.dispatches]) {
     const scopes = new Map<string, string>();
     for (const name of list) {
@@ -1074,7 +1107,7 @@ export type ModuleLock = Record<string, LockedPackage>;
 
 /** What to record for `pkg` as reviewed now. */
 export function lockEntryOf(pkg: ResolvedPackage): LockedPackage {
-  const modules: Record<string, LockedModule> = {};
+  const modules = dict<LockedModule>();
   for (const module of [...pkg.modules].sort((a, b) => a.name.localeCompare(b.name))) {
     modules[module.name] = { integrity: module.integrity, requests: module.requests };
   }
@@ -1093,13 +1126,13 @@ export function parseModuleLock(raw: unknown, file: string): ModuleLock {
   if (!isRecord(raw) || raw.hypenLock !== MODULE_LOCK_VERSION || !isRecord(raw.packages)) {
     throw bad(`expected { "hypenLock": ${MODULE_LOCK_VERSION}, "packages": { … } }`);
   }
-  const lock: ModuleLock = {};
+  const lock: ModuleLock = dict<LockedPackage>();
   for (const [key, entry] of Object.entries(raw.packages)) {
     const at = `packages[${JSON.stringify(key)}]`;
     if (!isRecord(entry) || typeof entry.version !== "string" || !isRecord(entry.modules)) {
       throw bad(`${at} must have a "version" and "modules"`, at);
     }
-    const modules: Record<string, LockedModule> = {};
+    const modules = dict<LockedModule>();
     for (const [name, module] of Object.entries(entry.modules)) {
       const mAt = `${at}.modules.${name}`;
       if (!isRecord(module) || typeof module.integrity !== "string" || !isRecord(module.requests ?? {})) {
@@ -1117,7 +1150,7 @@ export function parseModuleLock(raw: unknown, file: string): ModuleLock {
 /** Read `<dir>/hypen.lock.json`; an absent file is an empty lock. */
 export function readModuleLock(dir: string): ModuleLock {
   const file = join(dir, MODULE_LOCK_FILE);
-  if (!isFile(file)) return {};
+  if (!isFile(file)) return dict<LockedPackage>();
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, "utf8"));
@@ -1134,10 +1167,10 @@ export function readModuleLock(dir: string): ModuleLock {
 
 /** The lock's on-disk bytes: keys sorted, so it diffs cleanly. */
 export function serializeModuleLock(lock: ModuleLock): string {
-  const packages: Record<string, unknown> = {};
+  const packages = dict<unknown>();
   for (const key of Object.keys(lock).sort()) {
     const entry = lock[key] as LockedPackage;
-    const modules: Record<string, unknown> = {};
+    const modules = dict<unknown>();
     for (const name of Object.keys(entry.modules).sort()) {
       const module = entry.modules[name] as LockedModule;
       modules[name] = { integrity: module.integrity, requests: capabilitySetToJson(module.requests) };
@@ -1171,7 +1204,7 @@ export function packageDrift(pkg: ResolvedPackage, locked: LockedPackage | undef
   const added: Array<{ module: string; capabilities: Capability[] }> = [];
   const changed: string[] = [];
   for (const module of modules) {
-    const before = locked.modules[module.name];
+    const before = ownEntry(locked.modules, module.name);
     const capabilities = notCovered(module.requests, before?.requests ?? noRequests());
     if (capabilities.length > 0) added.push({ module: module.name, capabilities });
     if (before === undefined || before.integrity !== module.integrity) changed.push(module.name);
@@ -1179,7 +1212,7 @@ export function packageDrift(pkg: ResolvedPackage, locked: LockedPackage | undef
   if (added.length > 0) return { status: "requests", from: locked.version, to: version, added };
   if (changed.length === 0 && locked.version === version) return { status: "current" };
   if (locked.version === version) {
-    const reviewed = changed.filter((name) => locked.modules[name] !== undefined);
+    const reviewed = changed.filter((name) => ownEntry(locked.modules, name) !== undefined);
     if (reviewed.length > 0) return { status: "integrity", version, modules: reviewed };
   }
   return { status: "updated", from: locked.version, to: version };

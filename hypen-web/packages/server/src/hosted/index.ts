@@ -1,10 +1,19 @@
 /**
  * Hosted (WASM-component) modules for `@hypen-space/server`: define them
- * (`wasmModule`, `loadWasmModules`), register them on a `RemoteServer`
- * (`.wasmModules(...)`, `.hostedModules({ storage, onError })`).
+ * (`loadWasmPackage` for a module package, `wasmModule` for one component),
+ * register them on a `RemoteServer` (`.wasmModules(...)`, `.components(...)`,
+ * `.hostedModules({ storage, onError })`).
  */
 
-export { wasmModule, wasmModuleFromManifest, loadWasmModules, loadWasmPackage, classifyWasm } from "./define.js";
+export {
+  wasmModule,
+  wasmModuleFromManifest,
+  loadWasmModules,
+  loadWasmPackage,
+  classifyWasm,
+  builtInElementNamed,
+  HOSTED_FEATURES,
+} from "./define.js";
 export {
   ModulePackageError,
   PACKAGE_MANIFEST_FILE,

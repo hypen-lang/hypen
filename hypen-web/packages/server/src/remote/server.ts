@@ -74,6 +74,7 @@ import {
 import { AgentSurface, type AgentOptions } from "./agent-http.js";
 import { AgentHandle } from "./agent-handle.js";
 import {
+  hostedModuleDisplayName,
   isHostedModuleDefinition,
   type HostedModuleDefinition,
 } from "@hypen-space/core/hosted-module";
@@ -525,9 +526,9 @@ export class RemoteServer {
     if (!this._hosted || !this._hosted.get(definition.name)) {
       throw new HostedModuleSetupError(
         `No hosted module named "${definition.name}" to reload (hosted modules: ${
-          this.hostedModuleNames.join(", ") || "none"
+          this._hosted?.list().map((d) => hostedModuleDisplayName(d, "list")).join(", ") || "none"
         }).`,
-        { code: "UNKNOWN_MODULE", module: definition.name, hint: "register it with wasmModules() first" }
+        { code: "UNKNOWN_MODULE", module: definition.hosted?.label ?? definition.name, hint: "register it with wasmModules() first" }
       );
     }
     this.assertHostedGrants([definition]);
@@ -1357,7 +1358,7 @@ export class RemoteServer {
     }
     const duplicate = (definition: HostedModuleDefinition, other: string, what: string): HostedModuleSetupError =>
       new HostedModuleSetupError(
-        `Module name collision: "${definition.name}" is declared as a hosted (WASM) module (${definition.hosted.declaredAt}) ` +
+        `Module name collision: ${hostedModuleDisplayName(definition)} is declared as a hosted (WASM) module (${definition.hosted.declaredAt}) ` +
           `and ${what} "${other}" — both would use the state scope "${definition.name.toLowerCase()}".`,
         {
           code: "DUPLICATE_MODULE",
@@ -1406,17 +1407,22 @@ export class RemoteServer {
    * @throws {HostedModuleSetupError} `UNKNOWN_GRANT_TARGET`
    */
   private assertHostedGrants(definitions: readonly HostedModuleDefinition[]): void {
+    // scope → how the module is listed in the message.
     const known = new Map<string, string>();
     const add = (name: string) => {
       if (!name.startsWith("__")) known.set(name.toLowerCase(), name);
     };
+    // A package's module is listed by the name its author gave it, with the
+    // package; the namespaced name it is registered under comes second.
+    const addHosted = (definition: HostedModuleDefinition) =>
+      known.set(definition.name.toLowerCase(), hostedModuleDisplayName(definition, "list"));
     add(this._moduleName);
     for (const name of this._app?.components.keys() ?? []) add(name);
     for (const [name, component] of this._discoveredComponents) {
       if (component.module) add(name);
     }
-    for (const definition of this._hosted?.list() ?? []) add(definition.name);
-    for (const definition of definitions) add(definition.name);
+    for (const definition of this._hosted?.list() ?? []) addHosted(definition);
+    for (const definition of definitions) addHosted(definition);
 
     for (const definition of definitions) {
       const { grants, grantsAt } = definition.hosted;
@@ -1426,10 +1432,11 @@ export class RemoteServer {
           const scope = grants.aliases?.[target] ?? target;
           if (known.has(scope)) continue;
           const name = definition.hosted.label ?? definition.name;
+          const shown = hostedModuleDisplayName(definition);
           throw new HostedModuleSetupError(
             (scope === target
-              ? `Hosted module "${name}" is granted ${key} on "${target}", but the app has no such module `
-              : `Hosted module "${name}" is granted ${key} on "${target}", which here means "${scope}", but the app has no module "${scope}" `) +
+              ? `Hosted module ${shown} is granted ${key} on "${target}", but the app has no such module `
+              : `Hosted module ${shown} is granted ${key} on "${target}", which here means "${scope}", but the app has no module "${scope}" `) +
               `(modules: ${[...known.values()].join(", ") || "none"}).`,
             {
               code: "UNKNOWN_GRANT_TARGET",

@@ -33,6 +33,7 @@ import {
   type ModuleCascadeReport,
   type ModuleHostLike,
 } from "@hypen-space/core/types";
+import { hostedModuleDisplayName } from "@hypen-space/core/hosted-module";
 import type {
   HostedModuleDefinition,
   HostedModuleFailure,
@@ -237,6 +238,13 @@ interface PreparedEntry {
 
 const scopeOf = (definition: HostedModuleDefinition): string => definition.name.toLowerCase();
 
+/** The name people know the module by (a package's internal module is registered under a namespaced one). */
+const knownAs = (definition: HostedModuleDefinition): string => definition.hosted.label ?? definition.name;
+/** `"Cart" of @acme/checkout (installed as AcmeCheckout__Cart)`; just `"Pricing"` outside a package. */
+const shownName = (definition: HostedModuleDefinition): string => hostedModuleDisplayName(definition, "quoted");
+/** `Cart (@acme/checkout, installed as AcmeCheckout__Cart)`. */
+const listedName = (definition: HostedModuleDefinition): string => hostedModuleDisplayName(definition, "list");
+
 function manifestOf(definition: HostedModuleDefinition): HostedModuleManifest {
   const { grants } = definition.hosted;
   return {
@@ -345,7 +353,7 @@ export class HostedModuleService implements HostedModuleProvider {
    */
   async prepare(createEngine: () => BaseEngine): Promise<void> {
     if (this.definitions.size === 0) return;
-    const names = this.list().map((d) => d.name).join(", ");
+    const names = this.list().map(listedName).join(", ");
 
     const probe = createEngine();
     await probe.init();
@@ -412,10 +420,10 @@ export class HostedModuleService implements HostedModuleProvider {
           return new Uint8Array(readFileSync(component.path));
         } catch (cause) {
           throw new HostedModuleSetupError(
-            `The component of hosted module "${definition.name}" could not be read: ${component.path}`,
+            `The component of hosted module ${shownName(definition)} could not be read: ${component.path}`,
             {
               code: "COMPONENT_MISSING",
-              module: definition.name,
+              module: knownAs(definition),
               file: component.path,
               field,
               hint: "build the module (or copy its .wasm there), or fix the path",
@@ -426,10 +434,10 @@ export class HostedModuleService implements HostedModuleProvider {
       case "url": {
         const failed = (why: string, cause?: unknown): HostedModuleSetupError =>
           new HostedModuleSetupError(
-            `The component of hosted module "${definition.name}" could not be downloaded from ${component.url}: ${why}`,
+            `The component of hosted module ${shownName(definition)} could not be downloaded from ${component.url}: ${why}`,
             {
               code: "COMPONENT_FETCH_FAILED",
-              module: definition.name,
+              module: knownAs(definition),
               file: component.url,
               field,
               hint: "check the URL and that this server can reach it, or ship the .wasm with the app",
@@ -455,17 +463,17 @@ export class HostedModuleService implements HostedModuleProvider {
     const bytes = await this.loadBytes(definition);
     // A file can change between `wasmModule()` and here (a rebuild in
     // progress); a URL was never checked.
-    assertComponentBytes(bytes.subarray(0, 8), definition.name, { file, field: `${declaredAt}.component` });
+    assertComponentBytes(bytes.subarray(0, 8), knownAs(definition), { file, field: `${declaredAt}.component` });
 
     let prepared: PreparedComponentLike;
     try {
       prepared = await pkg.prepareComponent(scope, bytes);
     } catch (cause) {
       throw new HostedModuleSetupError(
-        `Hosted module "${definition.name}" could not be prepared: ${errorMessage(cause)}`,
+        `Hosted module ${shownName(definition)} could not be prepared: ${errorMessage(cause)}`,
         {
           code: "PREPARE_FAILED",
-          module: definition.name,
+          module: knownAs(definition),
           file,
           field: `${declaredAt}.component`,
           hint:
@@ -484,10 +492,10 @@ export class HostedModuleService implements HostedModuleProvider {
       const granted = grant.field === "http" ? grants.http : grants.storage.includes(grant.value as "app" | "cloud");
       if (granted) continue;
       throw new HostedModuleSetupError(
-        `Hosted module "${definition.name}" imports ${required}, which it has not been granted.`,
+        `Hosted module ${shownName(definition)} imports ${required}, which it has not been granted.`,
         {
           code: "UNGRANTED_IMPORT",
-          module: definition.name,
+          module: knownAs(definition),
           file,
           field: `${grantsAt}.${grant.field}`,
           hint:
@@ -510,10 +518,10 @@ export class HostedModuleService implements HostedModuleProvider {
       await scratch.instantiatePrepared(scope, prepared, manifest);
     } catch (cause) {
       throw new HostedModuleSetupError(
-        `Hosted module "${definition.name}" cannot be instantiated: ${errorMessage(cause)}`,
+        `Hosted module ${shownName(definition)} cannot be instantiated: ${errorMessage(cause)}`,
         {
           code: "PREPARE_FAILED",
-          module: definition.name,
+          module: knownAs(definition),
           file,
           field: `${declaredAt}.component`,
           hint:
@@ -572,7 +580,7 @@ export class HostedModuleService implements HostedModuleProvider {
   }
 
   async openSession(context: HostedSessionContext): Promise<HostedModuleSession> {
-    const names = this.list().map((d) => d.name).join(", ");
+    const names = this.list().map(listedName).join(", ");
     if (!this.pkg) {
       throw new HostedModuleSetupError(
         `Hosted modules (${names}) are not prepared.`,
@@ -616,9 +624,9 @@ export class HostedModuleService implements HostedModuleProvider {
     if (!this.definitions.has(scope)) {
       throw new HostedModuleSetupError(
         `No hosted module named "${definition.name}" to reload (hosted modules: ${
-          this.list().map((d) => d.name).join(", ") || "none"
+          this.list().map(listedName).join(", ") || "none"
         }).`,
-        { code: "UNKNOWN_MODULE", module: definition.name, hint: "register it with RemoteServer.wasmModules() first" }
+        { code: "UNKNOWN_MODULE", module: knownAs(definition), hint: "register it with RemoteServer.wasmModules() first" }
       );
     }
     const pkg = await this.loadPackage(definition.name);
@@ -628,7 +636,7 @@ export class HostedModuleService implements HostedModuleProvider {
     this.entries.set(scope, next);
 
     const result: HostedReloadResult = {
-      module: definition.name,
+      module: knownAs(definition),
       sessions: 0,
       reloaded: 0,
       stateReset: 0,
@@ -1608,7 +1616,7 @@ class MountedModule implements HostedModuleInstance {
 
   dispatch(action: string, payload?: unknown): Promise<void> {
     if (this.isDestroyed) {
-      return Promise.reject(new Error(`Hosted module "${this.definition.name}" is destroyed`));
+      return Promise.reject(new Error(`Hosted module ${shownName(this.definition)} is destroyed`));
     }
     return this.runtime.dispatch(this.scope, action, payload);
   }
@@ -1624,7 +1632,7 @@ class MountedModule implements HostedModuleInstance {
       try {
         listener();
       } catch (err) {
-        log.error(`onStateChange listener of "${this.definition.name}" threw:`, err);
+        log.error(`onStateChange listener of ${shownName(this.definition)} threw:`, err);
       }
     }
   }

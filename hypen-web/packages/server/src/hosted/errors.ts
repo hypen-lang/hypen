@@ -13,6 +13,8 @@ export type HostedModuleSetupCode =
   | "ENGINE_UNSUPPORTED"
   /** A module name cannot be an engine scope. */
   | "INVALID_NAME"
+  /** A module or component is named like a built-in element, which would shadow it. */
+  | "BUILTIN_NAME"
   /** An option has the wrong shape. */
   | "INVALID_OPTIONS"
   /** The component file does not exist / cannot be read. */

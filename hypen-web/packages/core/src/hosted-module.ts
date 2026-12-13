@@ -93,6 +93,35 @@ export interface HostedModuleSpec {
    * the scope stays available on every failure for disambiguation.
    */
   readonly label?: string;
+  /**
+   * The module package it was loaded from, as the app refers to it
+   * (`@acme/checkout`, `./vendor/checkout`). Diagnostics only.
+   */
+  readonly package?: string;
+}
+
+/**
+ * How diagnostics name a hosted module: the name people know it by, then
+ * the package it comes from and — only when it differs — the name it is
+ * registered under.
+ *
+ * - `"quoted"` (for a sentence): `"Cart" of @acme/checkout (installed as AcmeCheckout__Cart)`
+ * - `"list"` (for an enumeration): `Cart (@acme/checkout, installed as AcmeCheckout__Cart)`
+ *
+ * A module that is not from a package is just its name.
+ */
+export function hostedModuleDisplayName(
+  definition: Pick<HostedModuleDefinition, "name" | "hosted">,
+  style: "quoted" | "list" = "quoted"
+): string {
+  const { label, package: pkg } = definition.hosted;
+  const shown = label ?? definition.name;
+  const installed = shown !== definition.name ? `installed as ${definition.name}` : undefined;
+  if (style === "list") {
+    const details = [pkg, installed].filter((d) => d !== undefined);
+    return details.length > 0 ? `${shown} (${details.join(", ")})` : shown;
+  }
+  return `"${shown}"${pkg !== undefined ? ` of ${pkg}` : ""}${installed !== undefined ? ` (${installed})` : ""}`;
 }
 
 /**
