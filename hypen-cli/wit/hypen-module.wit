@@ -1,29 +1,43 @@
-// Hypen Module world — v0.1.0 (strawman)
+// Hypen Module world — v0.1.0 (synchronous; the default, frozen)
 //
 // Defines what every Hypen module *exports* (the reducer ABI) and what
 // capabilities it can *import*. A module compiled to a WASM Component
-// implementing this world is portable across every Hypen host:
-// web (via jco), iOS (WasmKit / AOT), Android (wasmtime via JNI), desktop
-// (wasmtime), and the server (any WASI host).
+// implementing this world is portable across every Hypen host: the native
+// wasmtime host (desktop, server, mobile embeds, `hypen-runtime`) and the JS
+// module host (Node, Bun, browsers, via jco). `wit/README.md` lists them.
+//
+// The async successor is `hypen:module@0.2.0` in `/wit-v0_2`. New capability
+// packages are added there only; this version does not change.
 //
 // Design notes:
 //
 // 1. State lives in the engine's memory; modules receive it as an argument
 //    on every dispatch and return new state (or `none` for no change). The
 //    engine path-tracks the parsed JSON for reactivity (`portable/diff.rs`).
-//    When/if perf demands it in v0.2, swap the `json` alias for a structured
-//    `value` variant without changing the module surface.
+//    State is JSON bytes in both versions of the contract.
 //
-// 2. `dispatch` is a pure reducer: `(state, action) -> (state-delta, effects)`.
-//    All async side-effects (network, navigation, dispatching follow-up
-//    actions) go through effect descriptors that the host performs and
-//    dispatches results back as new actions (Elm-style). Direct async
-//    capability imports get added in v0.2 when Component Model preview 3
-//    lands — without invalidating existing modules.
+// 2. `dispatch` is a pure, synchronous reducer:
+//    `(state, action) -> (state-delta, effects)`. Anything it cannot wait
+//    for — a timer, navigation, a follow-up action, an HTTP response — is
+//    described in its output (effect descriptors, `emit`) or queued through
+//    an import (`hypen:http/deferred`); the host performs it after the
+//    reducer returns and dispatches the result back as a new action
+//    (Elm-style). A reducer that awaits its imports inline is what v0.2
+//    (Component Model async) is for; modules built against this version are
+//    not invalidated by it — hosts run both side by side.
 //
-// 3. Storage is the only direct capability import in v0.1 because reads
-//    are fast and lookup-shaped, so they don't need the effect-descriptor
-//    round-trip.
+// 3. Capability imports are direct calls, each behind a manifest grant
+//    (`wit/README.md`, "Capabilities and grants"; deny by default):
+//    - `hypen:storage/{local,app,cloud}` (world `module`): reads are fast
+//      and lookup-shaped, so they don't need the effect-descriptor
+//      round-trip. `local` is always granted.
+//    - `hypen:engine/state` (world `module-x`): read a sibling's state,
+//      dispatch to it, subscribe to it — queued for the engine, checked per
+//      target.
+//    - `hypen:http/deferred` (world `module-x`): queue an HTTP request, get
+//      the response as an action. Blocking `wasi:http` is deliberately not
+//      part of this contract; a module may import it through its language's
+//      HTTP client under the same `http` grant.
 
 package hypen:module@0.1.0;
 
