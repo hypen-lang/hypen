@@ -491,6 +491,14 @@ async function runBuild<S, P>(builder: ModuleBuilder<S, P>, plan: BuildPlan): Pr
     stateless.map((c) => c.name)
   );
 
+  // What this language's pipeline cannot deliver is said before a toolchain
+  // is looked for (and before anything is compiled).
+  for (const module of stateful) {
+    const grants = capabilities.get(module.name);
+    if (grants === undefined) continue;
+    for (const warning of builder.checkCapabilities?.(module, grants, project) ?? []) say(`  ${yellow("warning:")} ${warning}`);
+  }
+
   const staging: Staging = createStaging(plan.outDir, outWasmDir, plan.keepTemp);
   const ctx: BuildContext = {
     project,
@@ -625,6 +633,8 @@ export async function buildWasm(options: BuildWasmOptions): Promise<AppManifest>
   say(`  ${dim("Language:")}   ${LANGUAGE_LABELS[detected.language]}${languageSource}`);
   say(`  ${dim("Components:")} ${project.componentsDir}`);
   say(`  ${dim("Output:")}     ${outWasmDir}\n`);
+  const notice = { ts: tsBuilder.notice, go: goBuilder.notice, rust: rustBuilder.notice }[detected.language];
+  if (notice !== undefined) say(`  ${yellow("experimental:")} ${notice}\n`);
 
   assertComponentsDir(project.componentsDir);
   assertSafeOutput(outWasmDir, project);

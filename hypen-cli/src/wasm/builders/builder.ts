@@ -41,6 +41,22 @@ export interface ModuleBuilder<S, P> {
   /** What the entry must look like to be a module of this language (for errors). */
   entryHint(entry: string): string;
 
+  /**
+   * Said once under the build header, before anything else: what a user of
+   * this language's wasm target should know up front (maturity, gaps).
+   */
+  readonly notice?: string;
+
+  /**
+   * Check one module's resolved capabilities against what this language's
+   * pipeline can deliver, before any toolchain is looked up. Returns
+   * warnings to print.
+   *
+   * @throws {BuildError} `CAPABILITY_UNSUPPORTED` for a grant the built
+   *   module could not use.
+   */
+  checkCapabilities?(module: StatefulModule<S>, capabilities: Capabilities, project: Project): string[];
+
   /** Extra words for a module's progress lines; both optional. */
   describe?(module: StatefulModule<S>): { building?: string; built?: string };
 

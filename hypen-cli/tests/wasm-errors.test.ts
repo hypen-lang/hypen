@@ -446,6 +446,47 @@ describe("wasm build errors: hypen.json wasm config", () => {
 // ── Toolchains ───────────────────────────────────────────────────────────────
 
 describe("wasm build errors: Go toolchain", () => {
+  test("a Go build says up front that it is experimental and what Go modules do not get", async () => {
+    const proj = goProject();
+    const lines: string[] = [];
+    await withPath(fakeGoToolchain(), () => build(proj, { log: (line) => lines.push(line) }));
+    const text = lines.join("\n");
+    expect(text).toContain("experimental:");
+    expect(text).toContain("not exercised in CI with a real TinyGo");
+    expect(text).toContain("deferred HTTP is not available to Go modules yet");
+    // …and it is said before anything is built.
+    expect(text.indexOf("experimental:")).toBeLessThan(text.indexOf("building"));
+  });
+
+  test("`http` granted to a Go module is a build error before any toolchain is looked for", async () => {
+    const proj = goProject();
+    const wasm = { modules: { Counter: { http: true, httpHosts: ["api.example.com"] } } };
+    // No tinygo on PATH at all: the capability error comes first.
+    const err = await withPath(scratch("emptybin"), () => failure(build(proj, { wasm, log: () => {} })));
+    expect(err.code).toBe("CAPABILITY_UNSUPPORTED");
+    expect(err.message).toContain("Deferred HTTP is not available to Go modules yet");
+    expect(err).toMatchObject({ module: "Counter", field: "wasm.modules.Counter.http" });
+    expect(err.hint).toContain(`remove "http" and "httpHosts" from wasm.modules.Counter`);
+    expect(existsSync(join(proj, "dist"))).toBe(false);
+  });
+
+  test("reads / dispatches / storage granted to a core.NewApp() Go module warn that they have no effect", async () => {
+    const proj = write(scratch("goapp"), {
+      "go.mod": "module example.com/app\n\ngo 1.25.0\n",
+      "hypen.json": JSON.stringify({ components: "./src/components", entry: "Counter" }),
+      "src/components/Counter/component.hypen": "Text(\"@{state.count}\")\n",
+      "src/components/Counter/counter.go": "package counter\n",
+      "src/components/Other/component.hypen": "Text(\"x\")\n",
+      "src/components/Other/other.go": "package other\n",
+    });
+    const lines: string[] = [];
+    const wasm = { modules: { Counter: { reads: ["Other"], storage: ["app"] } } };
+    await withPath(fakeGoToolchain(), () => build(proj, { wasm, log: (line) => lines.push(line) }));
+    const warning = lines.find((l) => l.includes("warning:") && l.includes("Counter"));
+    expect(warning).toContain("grants reads, storage");
+    expect(warning).toContain("has no effect");
+  });
+
   test("lookups report found / missing / outdated as values", async () => {
     const cwd = scratch("cwd");
     await withPath(fakeGoToolchain(), async () => {
@@ -754,7 +795,9 @@ describe("wasm build: staging, publishing and cleanup", () => {
     });
     const manifest = await withPath(fakeGoToolchain(), () =>
       build(proj, {
-        wasm: { modules: { Cart: { reads: ["Counter", "counter"], dispatches: ["COUNTER"], storage: ["cloud"], http: true } } },
+        // No `http` here: a Go module cannot be granted it (CAPABILITY_UNSUPPORTED, tested above).
+        wasm: { modules: { Cart: { reads: ["Counter", "counter"], dispatches: ["COUNTER"], storage: ["cloud"] } } },
+        log: () => {},
       })
     );
     // Modules are emitted in name order (not directory-entry order).
@@ -766,7 +809,7 @@ describe("wasm build: staging, publishing and cleanup", () => {
       reads: ["counter"],
       dispatches: ["counter"],
       storage: ["cloud"],
-      http: true,
+      http: false,
     });
   });
 

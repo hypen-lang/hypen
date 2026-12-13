@@ -164,6 +164,39 @@ export const goBuilder: ModuleBuilder<GoSource, GoPrepared> = {
 
   describe: (module) => (module.source.mode === "wit" ? { building: "(wit)" } : {}),
 
+  notice:
+    "Go modules are experimental — this path is not exercised in CI with a real TinyGo. " +
+    "A module built from core.NewApp() gets its state, actions and lifecycle; cross-module reads / dispatches " +
+    "and storage are not bridged to it, and deferred HTTP is not available to Go modules yet.",
+
+  checkCapabilities(module, capabilities) {
+    const field = `wasm.modules.${module.name}`;
+    if (capabilities.http) {
+      throw new BuildError(
+        `Deferred HTTP is not available to Go modules yet: ${module.name} is granted "http", but the Go bindings and shim have no hypen:http/deferred support, so the built module could not make a request.`,
+        {
+          code: "CAPABILITY_UNSUPPORTED",
+          module: module.name,
+          file: "hypen.json",
+          field: `${field}.http`,
+          hint: `remove "http"${capabilities.httpHosts.length > 0 ? ' and "httpHosts"' : ""} from ${field} in hypen.json; to call an API from this app today, write that module in TypeScript or Rust (both support deferred HTTP) and have it hand the result to the Go module`,
+        }
+      );
+    }
+    if (module.source.mode !== "app") return [];
+    const unbridged = [
+      ...(capabilities.reads.length > 0 ? ["reads"] : []),
+      ...(capabilities.dispatches.length > 0 ? ["dispatches"] : []),
+      ...(capabilities.storage.length > 0 ? ["storage"] : []),
+    ];
+    return unbridged.length === 0
+      ? []
+      : [
+          `${module.name}: ${field} grants ${unbridged.join(", ")}, but a Go module built from core.NewApp() cannot use ${unbridged.length === 1 ? "it" : "them"} yet ` +
+            "(its GlobalContext reports no sibling modules and it has no storage API); the grant is recorded in app.json and has no effect",
+        ];
+  },
+
   async prepare(ctx, modules) {
     const { projectDir } = ctx.project;
     requireTool(await findGoToolchain(projectDir));
