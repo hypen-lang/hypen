@@ -543,15 +543,8 @@ impl WasmEngine {
         let Err(error) = self.with_hosted(call) else {
             return Ok(());
         };
-        if self.hosted.cascades_concluded() == before {
+        let Some((code, report)) = self.hosted.cascade_failure_since(before) else {
             return Err(otherwise(error));
-        }
-        let Some(report) = self.hosted.last_report() else {
-            return Err(otherwise(error));
-        };
-        let code = match report.root_failure() {
-            Some(_) => "moduleCallFailed",
-            None => "cascadeIncomplete",
         };
         let mut thrown =
             Thrown::new(code, error.to_string()).scope(scope.unwrap_or(report.root().scope()));
@@ -657,11 +650,7 @@ impl WasmEngine {
 
     /// The engine refused to wire an instance: say why with the right code.
     fn wiring_error(scope: &str, error: EngineError) -> Thrown {
-        let code = match &error {
-            EngineError::StateError(_) => "invalidState",
-            EngineError::ModuleError(message) if message.contains("invalid ") => "invalidName",
-            _ => "moduleError",
-        };
+        let code = crate::hosted::wiring_error_code(&error);
         Thrown::new(code, error.to_string()).scope(scope)
     }
 }

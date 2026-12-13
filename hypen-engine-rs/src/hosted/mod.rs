@@ -264,7 +264,13 @@ impl HostedModules {
         self.on_effect = Some(handler);
     }
 
-    #[cfg_attr(not(feature = "module-loader-bridged"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(
+            feature = "module-loader-bridged",
+            all(feature = "uniffi", feature = "module-loader")
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn clear_effect_handler(&mut self) {
         self.on_effect = None;
     }
@@ -303,9 +309,47 @@ impl HostedModules {
     /// How many cascades have concluded so far. A caller that needs to know
     /// whether an error it got back came out of a cascade (and so has a
     /// [`last_report`](Self::last_report)) compares this before and after.
-    #[cfg_attr(not(feature = "module-loader-bridged"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(
+            feature = "module-loader-bridged",
+            all(feature = "uniffi", feature = "module-loader")
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn cascades_concluded(&self) -> u64 {
         self.cascades_concluded
+    }
+
+    /// How a binding reports a call that returned an error: when a cascade
+    /// concluded since `before` (a [`cascades_concluded`](Self::cascades_concluded)
+    /// reading taken ahead of the call) and left a report, the stable error
+    /// code — `"moduleCallFailed"` (the root failed; nothing was applied) or
+    /// `"cascadeIncomplete"` (the root ran, follow-ups failed; applied state
+    /// stands) — with that report. `None` when the error did not come out of
+    /// a cascade (a routing refusal, an unknown scope).
+    ///
+    /// One classification for every binding (JS `HypenModuleError.code`,
+    /// UniFFI `HypenError::Module.code`).
+    #[cfg_attr(
+        not(any(
+            feature = "module-loader-bridged",
+            all(feature = "uniffi", feature = "module-loader")
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn cascade_failure_since(
+        &self,
+        before: u64,
+    ) -> Option<(&'static str, &CascadeReport)> {
+        if self.cascades_concluded == before {
+            return None;
+        }
+        let report = self.last_report.as_ref()?;
+        let code = match report.root_failure() {
+            Some(_) => "moduleCallFailed",
+            None => "cascadeIncomplete",
+        };
+        Some((code, report))
     }
 
     /// Forget every wired instance, subscription and cached state — the
@@ -604,6 +648,24 @@ impl HostedModules {
         // be returned: `conclude` logs each one and keeps the report for
         // `last_report`.
         let _ = self.conclude(report);
+    }
+}
+
+/// The stable error code a binding reports when the engine refused to wire an
+/// instance ([`HostedModules::register`] / [`HostedModules::rewire`]):
+/// `"invalidState"`, `"invalidName"` or `"moduleError"`.
+#[cfg_attr(
+    not(any(
+        feature = "module-loader-bridged",
+        all(feature = "uniffi", feature = "module-loader")
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn wiring_error_code(error: &EngineError) -> &'static str {
+    match error {
+        EngineError::StateError(_) => "invalidState",
+        EngineError::ModuleError(message) if message.contains("invalid ") => "invalidName",
+        _ => "moduleError",
     }
 }
 

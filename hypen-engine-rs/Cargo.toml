@@ -205,6 +205,11 @@ required-features = ["module-loader"]
 name = "test_uniffi_host"
 required-features = ["uniffi", "module-loader"]
 
+# Hosted modules inside the UniFFI `HypenEngine` (the engine-integrated path).
+[[test]]
+name = "test_uniffi_engine_hosted"
+required-features = ["uniffi", "module-loader"]
+
 # Drives the `hypen-runtime` CLI binary as a subprocess.
 [[test]]
 name = "test_hypen_runtime"

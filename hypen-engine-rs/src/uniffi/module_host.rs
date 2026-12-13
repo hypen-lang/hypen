@@ -17,9 +17,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::module_host::{
-    DualHost, Effect, ExecStrategy, HostAction, HostConfig, HostError, HttpRequest, InstanceStatus,
-    ManifestGrant, ModuleHost, ModuleInstanceId, ModuleManifest, ReducerOutput, SiblingState,
-    StorageScope,
+    DeniedCapability, DualHost, Effect, ExecStrategy, HostAction, HostConfig, HostError,
+    HttpRequest, InstanceStatus, ManifestGrant, ModuleHost, ModuleInstanceId, ModuleManifest,
+    ReducerOutput, SiblingState, StorageScope,
 };
 
 use super::HypenError;
@@ -53,7 +53,9 @@ fn byte_limit(bytes: u64) -> usize {
 ///  "cacheDir"?: string}` — all optional (see [`HostConfig`] for the
 /// defaults). `cacheDir` turns on the on-disk compilation cache; it must be a
 /// directory private to the app (see [`HostConfig::cache_dir`]).
-fn parse_config(config_json: &str) -> Result<HostConfig, HypenError> {
+///
+/// Shared with `HypenEngine::enable_module_host`, which takes the same JSON.
+pub(super) fn parse_host_config(config_json: &str) -> Result<HostConfig, HypenError> {
     let v: serde_json::Value = if config_json.trim().is_empty() {
         serde_json::json!({})
     } else {
@@ -194,7 +196,7 @@ impl HypenModuleHost {
     /// are executed).
     #[uniffi::constructor]
     pub fn with_config(config_json: String) -> Result<std::sync::Arc<Self>, HypenError> {
-        let host = DualHost::with_config(&parse_config(&config_json)?)?;
+        let host = DualHost::with_config(&parse_host_config(&config_json)?)?;
         Ok(std::sync::Arc::new(Self {
             inner: Mutex::new(host),
         }))
@@ -335,24 +337,29 @@ impl HypenModuleHost {
     /// "scope": "cloud"}]`. Non-empty exactly when `instantiate(name)` fails
     /// for missing grants; `[]` otherwise.
     pub fn denied_capabilities(&self, name: String) -> String {
-        let denied = self.inner.lock().unwrap().denied_capabilities(&name);
-        let list: Vec<serde_json::Value> = denied
-            .iter()
-            .map(|d| match d.grant {
-                ManifestGrant::Storage(scope) => serde_json::json!({
-                    "import": d.import,
-                    "grant": "storage",
-                    "scope": match scope {
-                        StorageScope::Local => "local",
-                        StorageScope::App => "app",
-                        StorageScope::Cloud => "cloud",
-                    },
-                }),
-                ManifestGrant::Http => serde_json::json!({ "import": d.import, "grant": "http" }),
-            })
-            .collect();
-        serde_json::Value::Array(list).to_string()
+        denied_capabilities_json(&self.inner.lock().unwrap().denied_capabilities(&name))
     }
+}
+
+/// The JSON `denied_capabilities` answers with, on this object and on
+/// `HypenEngine`.
+pub(super) fn denied_capabilities_json(denied: &[DeniedCapability]) -> String {
+    let list: Vec<serde_json::Value> = denied
+        .iter()
+        .map(|d| match d.grant {
+            ManifestGrant::Storage(scope) => serde_json::json!({
+                "import": d.import,
+                "grant": "storage",
+                "scope": match scope {
+                    StorageScope::Local => "local",
+                    StorageScope::App => "app",
+                    StorageScope::Cloud => "cloud",
+                },
+            }),
+            ManifestGrant::Http => serde_json::json!({ "import": d.import, "grant": "http" }),
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
 }
 
 #[cfg(test)]
@@ -369,7 +376,7 @@ mod tests {
         #[cfg(target_pointer_width = "32")]
         assert_eq!(byte_limit(1 << 32), usize::MAX);
 
-        let Ok(config) = parse_config(
+        let Ok(config) = parse_host_config(
             r#"{"maxMemoryBytes": 1048576, "maxStorageValueBytes": 18446744073709551615,
                 "maxStorageBytes": 4096, "maxCallMs": 250}"#,
         ) else {

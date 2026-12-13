@@ -35,6 +35,15 @@ mod module_host;
 #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
 pub use module_host::HypenModuleHost;
 
+// Hosted (WASM-component) modules inside `HypenEngine` itself.
+#[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+mod hosted;
+#[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+pub use hosted::{
+    hosted_features, HostedModule, HostedModuleStatus, ModuleEffect, ModuleEffectHandler,
+    ModuleHttpFailureKind, ModuleHttpHeader, ModuleHttpRequest, ModuleHttpResult,
+};
+
 /// Version information
 #[uniffi::export]
 pub fn version() -> String {
@@ -560,6 +569,29 @@ impl Patch {
 pub struct Action {
     pub name: String,
     pub payload_json: Option<String>,
+    /// Who sent the action, when the engine knows: the scope of the hosted
+    /// module whose reducer cross-dispatched it to this in-process handler.
+    /// `None` for renderer and external actions. Only in builds with the
+    /// module loader (`uniffi,module-loader`); appended last (positional
+    /// record readers).
+    #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+    #[uniffi(default = None)]
+    pub sender: Option<String>,
+}
+
+impl Action {
+    /// An action for the polling queue, from the engine's own action type.
+    /// The engine-side `sender` of a renderer or external action (a node id,
+    /// the external stamp) has never crossed this boundary and still does
+    /// not.
+    fn queued(action: crate::dispatch::Action) -> Self {
+        Self {
+            name: action.name,
+            payload_json: action.payload.map(|p| p.to_string()),
+            #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+            sender: None,
+        }
+    }
 }
 
 /// Module configuration
@@ -596,6 +628,24 @@ pub enum HypenError {
     InitializationError(String),
     #[error("Module host error: {0}")]
     ModuleHostError(String),
+    /// A hosted-module operation on `HypenEngine` failed. Only in builds
+    /// with the module loader (`uniffi,module-loader`); appended last.
+    ///
+    /// `code` is stable and machine-readable (the table is on
+    /// `hosted::Fault`; the same codes as the JS `HypenModuleError`).
+    /// `scope` is the module scope concerned, `stage` the step that failed
+    /// (`register` / `instantiate` / `init` / `actions` / `onDestroyed` /
+    /// `destroy` / `resume` / `create`), and `report_json` the structured
+    /// cascade report (`moduleCallFailed` / `cascadeIncomplete`).
+    #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+    #[error("Module error [{code}]: {detail}")]
+    Module {
+        code: String,
+        detail: String,
+        scope: Option<String>,
+        stage: Option<String>,
+        report_json: Option<String>,
+    },
 }
 
 impl From<crate::error::EngineError> for HypenError {
@@ -651,6 +701,40 @@ struct EngineState {
     /// the FFI record. Session-lifetime state: skeletons registered by
     /// earlier batches expand later `Instantiate`s.
     template_expander: crate::portable::TemplateExpander,
+    /// Hosted (WASM-component) modules and what the binding keeps for them.
+    #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+    hosted: hosted::HostedState,
+}
+
+/// Lower template patches and flatten a batch to the FFI record.
+fn lower_patches(
+    expander: &mut crate::portable::TemplateExpander,
+    patches: Vec<InternalPatch>,
+) -> Vec<Patch> {
+    expander
+        .expand(patches)
+        .into_iter()
+        .filter(|p| {
+            // The expander passes template patches through on its
+            // degraded paths (unknown template id, malformed skeleton)
+            // instead of panicking. Mobile hosts have no PatchType for
+            // them, so drop the stragglers here — with a warning —
+            // rather than letting `from_internal`'s unreachable! turn
+            // graceful degradation into a cross-FFI panic.
+            let is_template = matches!(
+                p,
+                InternalPatch::RegisterTemplate { .. } | InternalPatch::Instantiate { .. }
+            );
+            if is_template {
+                crate::log_warn!(
+                    crate::logger::LogScope::Engine,
+                    "dropping unexpanded template patch at the uniffi boundary"
+                );
+            }
+            !is_template
+        })
+        .map(Patch::from_internal)
+        .collect()
 }
 
 impl EngineState {
@@ -658,30 +742,7 @@ impl EngineState {
     /// Every patch-returning entry point funnels through here so no path
     /// can leak `RegisterTemplate`/`Instantiate` across the FFI.
     fn lower_patches(&mut self, patches: Vec<InternalPatch>) -> Vec<Patch> {
-        self.template_expander
-            .expand(patches)
-            .into_iter()
-            .filter(|p| {
-                // The expander passes template patches through on its
-                // degraded paths (unknown template id, malformed skeleton)
-                // instead of panicking. Mobile hosts have no PatchType for
-                // them, so drop the stragglers here — with a warning —
-                // rather than letting `from_internal`'s unreachable! turn
-                // graceful degradation into a cross-FFI panic.
-                let is_template = matches!(
-                    p,
-                    InternalPatch::RegisterTemplate { .. } | InternalPatch::Instantiate { .. }
-                );
-                if is_template {
-                    crate::log_warn!(
-                        crate::logger::LogScope::Engine,
-                        "dropping unexpanded template patch at the uniffi boundary"
-                    );
-                }
-                !is_template
-            })
-            .map(Patch::from_internal)
-            .collect()
+        lower_patches(&mut self.template_expander, patches)
     }
 }
 
@@ -689,6 +750,10 @@ impl EngineState {
 #[derive(uniffi::Object)]
 pub struct HypenEngine {
     state: Mutex<EngineState>,
+    /// Effects of hosted modules on their way to the embedder's handler,
+    /// delivered outside the `state` lock.
+    #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+    effects: hosted::EffectOutbox,
 }
 
 #[uniffi::export]
@@ -702,7 +767,11 @@ impl HypenEngine {
                 pending_actions: Vec::new(),
                 pending_imports: Vec::new(),
                 template_expander: crate::portable::TemplateExpander::new(),
+                #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+                hosted: hosted::HostedState::new(),
             }),
+            #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+            effects: hosted::EffectOutbox::default(),
         }))
     }
 
@@ -802,12 +871,34 @@ impl HypenEngine {
         // the engine raises on its own DO now relay (`from_internal` maps
         // `BatchAnimation`); adding an optional animation parameter here is
         // the remaining piece for Kotlin/Swift-initiated stamps.
+        // Hosted subscribers of the written scope are told afterwards; with
+        // no hosted subscription this is one emptiness check.
+        #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+        let notice =
+            state
+                .hosted
+                .host_write_notice(&state.core, scope.as_deref(), |old, changed| {
+                    crate::hosted::paths::collect_merge_changes(
+                        old,
+                        &patch,
+                        &mut String::new(),
+                        changed,
+                    )
+                });
         if !state.core.update_state(scope.as_deref(), patch, None) {
             return Ok(Vec::new());
         }
 
         let patches = state.core.render_dirty();
-        Ok(state.lower_patches(patches))
+        #[allow(unused_mut)]
+        let mut patches = state.lower_patches(patches);
+        #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+        if let Some(notice) = notice {
+            state.notify_host_write(notice, &mut patches);
+            drop(state);
+            self.deliver_module_effects();
+        }
+        Ok(patches)
     }
 
     /// Apply a sparse state update with explicit dotted path → value pairs.
@@ -846,6 +937,21 @@ impl HypenEngine {
         // the engine raises on its own DO now relay (`from_internal` maps
         // `BatchAnimation`); adding an optional animation parameter here is
         // the remaining piece for Kotlin/Swift-initiated stamps.
+        #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+        let notice =
+            state
+                .hosted
+                .host_write_notice(&state.core, scope.as_deref(), |old, changed| {
+                    if let serde_json::Value::Object(map) = &values {
+                        for path in &paths {
+                            if let Some(value) = map.get(path) {
+                                crate::hosted::paths::collect_sparse_changes(
+                                    old, path, value, changed,
+                                );
+                            }
+                        }
+                    }
+                });
         if !state
             .core
             .update_state_sparse(scope.as_deref(), &paths, &values, None)
@@ -854,7 +960,15 @@ impl HypenEngine {
         }
 
         let patches = state.core.render_dirty();
-        Ok(state.lower_patches(patches))
+        #[allow(unused_mut)]
+        let mut patches = state.lower_patches(patches);
+        #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+        if let Some(notice) = notice {
+            state.notify_host_write(notice, &mut patches);
+            drop(state);
+            self.deliver_module_effects();
+        }
+        Ok(patches)
     }
 
     /// Set module configuration
@@ -965,6 +1079,8 @@ impl HypenEngine {
     pub fn register_action(&self, action_name: String) {
         if let Ok(mut state) = self.state.lock() {
             state.core.note_handler(&action_name);
+            #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+            state.hosted.note_handler(&action_name);
         }
     }
 
@@ -1092,17 +1208,19 @@ impl HypenEngine {
             ),
         };
 
-        // One construction site for every binding (`agent_core::external_action`);
-        // the FFI `Action` carries name + payload JSON only, so the `sender`
-        // stamp stays engine-side for now.
+        // One construction site for every binding (`agent_core::external_action`).
         let resolved = crate::agent_core::external_action(&state.core, &action_name, payload, None)
             .map_err(|e| HypenError::ActionError(e.to_string()))?;
-        let queued = Action {
-            name: resolved.name,
-            payload_json: resolved.payload.map(|p| p.to_string()),
-        };
-
-        state.pending_actions.push(queued);
+        // A resolved action a hosted module owns drives that module; anything
+        // else is queued for the host exactly as without hosted modules.
+        #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+        if !state.hosted.is_empty() {
+            let result = state.dispatch_routed_with_hosted(resolved, true);
+            drop(state);
+            self.deliver_module_effects();
+            return result;
+        }
+        state.pending_actions.push(Action::queued(resolved));
         Ok(())
     }
 
@@ -1124,6 +1242,13 @@ impl HypenEngine {
     /// siblings can read its state.
     pub fn unregister_module(&self, name: String) {
         if let Ok(mut state) = self.state.lock() {
+            // A hosted scope has more to tear down than its state slot (the
+            // instance, its routing, grants and subscriptions).
+            #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+            if state.hosted.is_hosted(&name) {
+                let _ = state.destroy_hosted(&name);
+                return;
+            }
             // Snapshot then diff, rather than capturing this scope's names: a
             // scope-match misses the PRIMARY module, whose actions carry scope
             // `None`, so once the shared implementation learned to clear the
@@ -1139,6 +1264,8 @@ impl HypenEngine {
                 .filter(|a| !state.core.action_module_map.contains_key(a))
                 .collect();
             state.core.registered_actions.retain(|a| !gone.contains(a));
+            #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+            state.hosted.forget_handlers(&gone);
         }
     }
 
@@ -1272,6 +1399,22 @@ impl HypenEngine {
             .map_err(|e| HypenError::ActionError(format!("invalid payload: {e}")))?;
         let mut action = crate::dispatch::Action::new(action_name);
         action.payload = payload;
+        // With a hosted module wired, a routed action it owns drives its
+        // reducer; anything else is queued for the host exactly as below.
+        #[cfg(all(feature = "module-loader", not(target_arch = "wasm32")))]
+        if !state.hosted.is_empty() {
+            let result = if client {
+                match state.core.route_client_action(action) {
+                    Ok(action) => state.dispatch_routed_with_hosted(action, false),
+                    Err(e) => Err(HypenError::ActionError(e.to_string())),
+                }
+            } else {
+                state.dispatch_ui_with_hosted(action)
+            };
+            drop(state);
+            self.deliver_module_effects();
+            return result;
+        }
         let action = if client {
             state.core.route_client_action(action)
         } else {
@@ -1279,10 +1422,7 @@ impl HypenEngine {
         }
         .map_err(|e| HypenError::ActionError(e.to_string()))?;
         if state.core.registered_actions.contains(&action.name) {
-            state.pending_actions.push(Action {
-                name: action.name,
-                payload_json: action.payload.map(|p| p.to_string()),
-            });
+            state.pending_actions.push(Action::queued(action));
         }
 
         Ok(())
