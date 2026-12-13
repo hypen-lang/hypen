@@ -551,6 +551,72 @@ fn effects_reach_the_handler_which_may_call_the_engine() {
     assert_eq!(engine.module_dispatch_budget(), 1, "clamped");
 }
 
+/// Effects a handler's own re-entrant call produces are queued behind the
+/// one being handled: delivered after the handler returns, never nested.
+#[test]
+fn effects_of_a_reentrant_call_are_delivered_after_the_handler_returns() {
+    let engine = engine();
+    host(&engine, "fx", EFFECTS, "{}");
+    let recorder = recorder(&engine);
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let weak = Arc::downgrade(&engine);
+    let sink = Arc::clone(&log);
+    recorder.react(move |scope, effect| {
+        let engine = weak.upgrade().unwrap();
+        match effect {
+            ModuleEffect::Delay { .. } => {
+                sink.lock().unwrap().push("delay: enter".into());
+                // Two more effects, produced inside this callback.
+                act(&engine, scope, "go", json!({})).unwrap();
+                act(&engine, scope, "go", json!({})).unwrap();
+                sink.lock().unwrap().push("delay: exit".into());
+            }
+            ModuleEffect::Navigate { .. } => sink.lock().unwrap().push("navigate".into()),
+            ModuleEffect::Http { .. } => unreachable!(),
+        }
+    });
+    act(&engine, "fx", "debounce", json!({})).unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["delay: enter", "delay: exit", "navigate", "navigate"]
+    );
+    assert!(!recorder.overlapped.load(Ordering::SeqCst));
+}
+
+/// An admitted HTTP request whose handler is gone by the time it would be
+/// delivered is completed to the module as `denied`, so it cannot hold its
+/// in-flight slot for good.
+#[test]
+fn an_http_effect_with_no_handler_left_is_completed_as_denied() {
+    let engine = engine();
+    host(&engine, "fx", EFFECTS, "{}");
+    host(&engine, "net", DEFERRED_HTTP, r#"{"http": true}"#);
+    let recorder = recorder(&engine);
+    let weak = Arc::downgrade(&engine);
+    recorder.react(move |_, effect| {
+        if let ModuleEffect::Navigate { .. } = effect {
+            let engine = weak.upgrade().unwrap();
+            // Queue a request behind this effect, then remove the handler.
+            act(
+                &engine,
+                "net",
+                "get",
+                json!({ "url": "https://api.example.com/x", "tag": "orphan" }),
+            )
+            .unwrap();
+            engine.set_module_effect_handler(None);
+        }
+    });
+    act(&engine, "fx", "go", json!({})).unwrap();
+
+    assert_eq!(recorder.seen().len(), 1, "the request was never delivered");
+    let net = state(&engine, "net");
+    assert_eq!(net["completions"], 1, "{net}");
+    assert_eq!(net["last"]["ok"], false);
+    assert_eq!(net["last"]["error"], "denied");
+    assert_eq!(net["last"]["tag"], "orphan");
+}
+
 /// A handler that fails — an error, or a panic (what an unexpected foreign
 /// exception would be without UniFFI's mapping) — costs that effect only.
 #[test]
