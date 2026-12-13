@@ -46,7 +46,10 @@
     "publish:server": "cd packages/server && npm publish --access public",
     "publish:web-engine": "cd packages/web-engine && npm publish --access public",
     "publish:module-host": "cd packages/module-host && npm publish --access public",
-    "publish:all": "bun run build && bun run publish:core && bun run publish:web && bun run publish:server && bun run publish:web-engine && bun run publish:module-host",
+    "publish:device-web": "cd packages/device-web && npm publish --access public",
+    "publish:device-fake": "cd packages/device-fake && npm publish --access public",
+    "publish:agent": "cd packages/agent && npm publish --access public",
+    "publish:all": "bun run build && bun run publish:core && bun run publish:module-host && bun run publish:web && bun run publish:server && bun run publish:web-engine && bun run publish:device-web && bun run publish:device-fake && bun run publish:agent",
     "build:agent": "cd packages/agent && bun run build.ts",
     "typecheck:agent": "cd packages/agent && bunx tsc --noEmit"
   },
