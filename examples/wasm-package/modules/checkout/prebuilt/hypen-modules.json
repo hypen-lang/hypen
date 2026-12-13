@@ -1,0 +1,52 @@
+{
+  "hypenModules": 1,
+  "name": "hypen-example-checkout",
+  "version": "0.1.0",
+  "description": "Hypen example: a checkout made of three modules, installed with one tag",
+  "entry": "Checkout",
+  "exports": [
+    "Checkout"
+  ],
+  "modules": [
+    {
+      "name": "Cart",
+      "component": "Cart.wasm",
+      "template": "Cart.hypen",
+      "abi": "0.1",
+      "requests": {},
+      "integrity": "sha256-DwQ3WV1Q9eJZhXZ6MSea7ZZKgbksqo+5ookkdPnWsWQ="
+    },
+    {
+      "name": "Checkout",
+      "component": "Checkout.wasm",
+      "template": "Checkout.hypen",
+      "abi": "0.1",
+      "requests": {
+        "reads": [
+          "Pricing"
+        ],
+        "dispatches": [
+          "Cart",
+          "Orders"
+        ]
+      },
+      "integrity": "sha256-6VxiQqUlVSh/ZQXIYi1b5tLwDMRUaoMWGkkEl3/y0OM="
+    },
+    {
+      "name": "Pricing",
+      "component": "Pricing.wasm",
+      "template": "Pricing.hypen",
+      "abi": "0.1",
+      "requests": {
+        "reads": [
+          "Cart"
+        ],
+        "dispatches": [
+          "Cart"
+        ]
+      },
+      "integrity": "sha256-6mEdJ4DXba4ghWPF+P2e7yu1AO1nm95koWdQEW1dwUQ="
+    }
+  ],
+  "components": []
+}

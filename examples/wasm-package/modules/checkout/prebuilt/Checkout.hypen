@@ -1,0 +1,12 @@
+// The package's root, and the only name it exports. An app writes
+// `Checkout {}`; the two modules placed here are internal to the package.
+module Checkout {
+    Column {
+        Heading("Checkout").level(2)
+        Cart {}
+        Pricing {}
+        Button { Text("Place order") }.onClick(@actions.placeOrder)
+        Text("@{state.status}").color("#666666")
+    }
+    .gap(12)
+}

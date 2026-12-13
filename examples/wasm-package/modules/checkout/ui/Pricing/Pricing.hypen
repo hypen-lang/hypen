@@ -1,0 +1,7 @@
+module Pricing {
+    Column {
+        Text("Subtotal: @{state.subtotal}")
+        Text("Total: @{state.total}").fontWeight("bold")
+    }
+    .gap(4)
+}

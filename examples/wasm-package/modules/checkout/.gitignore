@@ -1,0 +1,4 @@
+target/
+dist/
+# The hypen:module WIT, provisioned into each crate by the CLI on build.
+ui/*/wit/

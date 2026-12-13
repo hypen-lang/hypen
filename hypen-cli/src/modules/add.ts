@@ -217,7 +217,13 @@ function describe(item: RequestedCapability): string {
   const { text, notable } = describeCapability(item.capability);
   const where =
     (item.mappedTo !== undefined ? ` → the app's ${item.mappedTo}` : "") +
-    (item.status === "same-package" ? " (same package)" : item.status === "unverified" ? " (not checked: this app registers its modules in code)" : "");
+    (item.status === "same-package"
+      ? " (same package)"
+      : item.status === "app" && item.mappedTo === undefined
+        ? " (this app's module)"
+        : item.status === "unverified"
+          ? " (not checked: this app registers its modules in code)"
+          : "");
   return `${text}${where}${notable !== null ? `  ${boldYellow("!")} ${notable}` : ""}${item.isNew ? `  ${boldYellow("NEW")}` : ""}`;
 }
 

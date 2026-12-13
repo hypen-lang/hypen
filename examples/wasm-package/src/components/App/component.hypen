@@ -1,0 +1,14 @@
+module App {
+    Column {
+        Heading("A shop with an installed checkout")
+        Text("Cart and Orders are this app's own TypeScript modules. Checkout is a package: one tag.")
+            .color("#666666")
+        Cart {}
+        Divider()
+        Checkout {}
+        Divider()
+        Orders {}
+    }
+    .padding(24)
+    .gap(16)
+}

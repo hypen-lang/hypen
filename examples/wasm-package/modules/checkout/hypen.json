@@ -1,0 +1,22 @@
+{
+  "components": "./ui",
+  "entry": "Checkout",
+  "wasm": {
+    "language": "rust",
+    "name": "hypen-example-checkout",
+    "version": "0.1.0",
+    "description": "Hypen example: a checkout made of three modules, installed with one tag",
+    "exports": ["Checkout"],
+    "external": ["Orders"],
+    "modules": {
+      "Checkout": {
+        "reads": ["Pricing"],
+        "dispatches": ["Cart", "Orders"]
+      },
+      "Pricing": {
+        "reads": ["Cart"],
+        "dispatches": ["Cart"]
+      }
+    }
+  }
+}

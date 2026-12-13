@@ -1,0 +1,13 @@
+[package]
+name = "checkout-cart-module"
+version = "0.1.0"
+edition = "2021"
+description = "Hypen example: the Cart module of the checkout package"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { workspace = true }
+serde_json = { workspace = true }

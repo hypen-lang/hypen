@@ -1,0 +1,22 @@
+{
+  "name": "hypen-example-checkout",
+  "version": "0.1.0",
+  "description": "Hypen example: a checkout made of three modules, installed with one tag",
+  "keywords": [
+    "hypen",
+    "hypen-module"
+  ],
+  "hypen": {
+    "modules": "hypen-modules.json"
+  },
+  "files": [
+    "Cart.hypen",
+    "Cart.wasm",
+    "Checkout.hypen",
+    "Checkout.wasm",
+    "Pricing.hypen",
+    "Pricing.wasm",
+    "README.md",
+    "hypen-modules.json"
+  ]
+}

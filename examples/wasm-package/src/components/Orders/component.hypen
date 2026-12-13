@@ -1,0 +1,8 @@
+module Orders {
+    Column {
+        Heading("Orders").level(2)
+        Text("Orders placed: @{state.count}")
+        Text("@{state.last}").color("#666666")
+    }
+    .gap(8)
+}

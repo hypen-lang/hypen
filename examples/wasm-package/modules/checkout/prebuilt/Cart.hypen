@@ -1,0 +1,13 @@
+module Cart {
+    Column {
+        Heading("In your checkout").level(3)
+        Text("Checkout items: @{state.count}")
+        Text("Checkout discount: @{state.discountPercent}%")
+        Row {
+            Button { Text("Add coffee ($4.50)") }.onClick(@actions.addCoffee)
+            Button { Text("Add grinder ($48.00)") }.onClick(@actions.addGrinder)
+        }
+        .gap(8)
+    }
+    .gap(8)
+}

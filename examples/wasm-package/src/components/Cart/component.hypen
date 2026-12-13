@@ -1,0 +1,8 @@
+module Cart {
+    Column {
+        Heading("Saved for later").level(2)
+        Text("Saved for later: @{state.saved}")
+        Button { Text("Save one for later") }.onClick(@actions.save)
+    }
+    .gap(8)
+}
