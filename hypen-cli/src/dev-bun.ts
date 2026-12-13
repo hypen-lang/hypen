@@ -23,7 +23,7 @@ import { createDevA11yChecker, type DevA11yOptions } from "./dev.js";
 import { importFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
-import { allowDevClientStateUpdates, projectServerVersion } from "./server-compat.js";
+import { allowDevClientStateUpdates, projectServerVersion, serverFeatureIds } from "./server-compat.js";
 import { DevPrebuiltModules, swapHostedServer, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 
 export { DevServerError };
@@ -374,30 +374,43 @@ export async function dev(options: DevOptions): Promise<{
   async function applyHostedSet(): Promise<void> {
     if (stopped) return;
     const { app: registry } = await importFromProject("@hypen-space/core/app", () => import("@hypen-space/core/app"));
+    // A server with "stop-cleanup" closes the sockets it accepted (clients
+    // reconnect — to the new server) and unregisters its hosted modules in
+    // `stop()`. An older one leaves both to the caller.
+    const stopCleansUp = serverFeatureIds(serverPackage as object).has("stop-cleanup");
     const serving = await swapHostedServer({
       current: { server: remoteServer, prebuilt },
       resolve: () => createPrebuilt(currentWasm(), prebuilt),
       stop: async (server) => {
-        // `stop()` alone leaves open sockets attached to a server that no
-        // longer answers. `reload()` closes every client the way a hot
-        // reload does (1012), so each one reconnects — to the new server.
-        try {
-          await server.reload();
-        } catch {
-          // Broken sources: the clients are dropped by the stop below.
+        if (!stopCleansUp) {
+          // An older `stop()` leaves open sockets attached to a server that
+          // no longer answers. `reload()` closes every client the way a hot
+          // reload does (1012), so each one reconnects — to the new server.
+          try {
+            await server.reload();
+          } catch {
+            // Broken sources: the clients are dropped by the stop below.
+          }
         }
         server.stop();
       },
       start: async (next) => {
         const server = newRemoteServer();
         next.attach(hostedOf(server));
-        await server.listen(port);
+        try {
+          await server.listen(port);
+        } catch (err) {
+          // Take back what it registered (a newer server does it in stop()).
+          server.stop();
+          throw err;
+        }
         return server;
       },
       resume: async (server) => {
         await server.listen(port);
       },
       forget: (names) => {
+        if (stopCleansUp) return;
         for (const name of names) registry.unregister(name);
       },
     });

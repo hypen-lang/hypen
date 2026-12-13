@@ -28,7 +28,7 @@ import { pink, yellow, dim, boldPink } from "./colors.js";
 import { createDevA11yChecker, type DevA11yOptions } from "./dev.js";
 import { findPackageRoot, importFromProject, resolveFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
-import { allowDevClientStateUpdates, projectServerVersion } from "./server-compat.js";
+import { allowDevClientStateUpdates, projectServerVersion, serverFeatureIds } from "./server-compat.js";
 import { DevPrebuiltModules, swapHostedServer, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
 import { acceptUpgrade, type NodeWebSocket } from "./node-ws.js";
@@ -363,6 +363,16 @@ export async function dev(options: DevOptions): Promise<{
         .syncActions()
     );
   const sockets = new Set<NodeWebSocket>();
+  // Sessions made here with `createSession(transport)` are ours, not the
+  // RemoteServer's: `stop()` leaves them alone, so their sockets are closed
+  // and their teardown awaited before a server is stopped.
+  const teardowns = new Set<Promise<void>>();
+  const closeSessions = async (code: number, reason: string): Promise<void> => {
+    // `close()` runs each socket's onClose at once, which starts its teardown.
+    for (const ws of sockets) ws.close(code, reason);
+    sockets.clear();
+    await Promise.allSettled([...teardowns]);
+  };
 
   // Prebuilt (hosted) modules declared in hypen.json (see dev-bun.ts): a
   // package added or removed while the server runs is applied by replacing
@@ -400,26 +410,39 @@ export async function dev(options: DevOptions): Promise<{
       options.configFile !== undefined && existsSync(options.configFile)
         ? () => (JSON.parse(readFileSync(options.configFile as string, "utf-8")) as { wasm?: unknown } | null)?.wasm
         : () => options.wasm;
+    // A server with "stop-cleanup" unregisters its hosted modules in
+    // `stop()`; an older one leaves that to `forget`.
+    const stopCleansUp = serverFeatureIds(serverPkg as object).has("stop-cleanup");
     const serving = await swapHostedServer({
       current: { server: remoteServer, prebuilt },
       resolve: async () => createPrebuilt(wasm(), prebuilt),
-      stop: (server) => {
+      stop: async (server) => {
         // Clients reconnect on 1012 (what a hot reload sends) — to whichever
-        // RemoteServer is in place by then.
-        for (const ws of sockets) ws.close(1012, "Hot reload");
-        sockets.clear();
+        // RemoteServer is in place by then. Their sessions are torn down
+        // before the server (and its session manager) goes.
+        await closeSessions(1012, "Hot reload");
         server.stop();
+        // A client that redialled while the teardown ran got a session on
+        // this server: it goes too.
+        await closeSessions(1012, "Hot reload");
       },
       start: async (next) => {
         const server = newRemoteServer();
         next.attach(server as HostedRemoteServer);
-        await server.prepare();
+        try {
+          await server.prepare();
+        } catch (err) {
+          // Take back what it registered (a newer server does it in stop()).
+          server.stop();
+          throw err;
+        }
         return server;
       },
       resume: async (server) => {
         await server.prepare();
       },
       forget: (names) => {
+        if (stopCleansUp) return;
         for (const name of names) registry.unregister(name);
       },
     });
@@ -507,9 +530,11 @@ export async function dev(options: DevOptions): Promise<{
       },
       onClose: () => {
         sockets.delete(ws);
-        session.destroy().catch(() => {
+        const teardown = session.destroy().catch(() => {
           /* already destroyed */
         });
+        teardowns.add(teardown);
+        void teardown.finally(() => teardowns.delete(teardown));
       },
     });
   });
@@ -614,8 +639,10 @@ export async function dev(options: DevOptions): Promise<{
       stopped = true;
       watcher?.stop();
       prebuiltWatcher?.stop();
-      for (const ws of sockets) ws.close(1001, "Server stopping");
-      sockets.clear();
+      const serving = remoteServer;
+      // Our sessions first, then the RemoteServer (its session manager, and
+      // with "stop-cleanup" its hosted modules in the app registry).
+      void closeSessions(1001, "Server stopping").then(() => serving.stop());
       server.close();
       (server as any).closeAllConnections?.();
     },
