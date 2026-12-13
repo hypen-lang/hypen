@@ -157,7 +157,10 @@ export function resolvePrebuiltModules(config: WasmConfig, projectDir: string): 
 
 /** The files a prebuilt module was copied to. */
 export interface CopiedPrebuilt {
+  /** The module's installed name (namespaced for a package's internal module), or the package / file the entry is for. */
   name: ModuleName;
+  /** How to say it to a person: a package module by its name in the package, with the package. */
+  label: string;
   files: string[];
 }
 
@@ -194,8 +197,9 @@ export function copyPrebuiltModules(
       }
       inTree.push(target);
     }
-    if (inTree.length > 0) copied.push({ name: module.name, files: inTree });
-    if (notInTree.length > 0) outside.push({ name: module.name, files: notInTree });
+    const label = module.package !== undefined ? `${module.package.name} of ${module.package.from}` : module.name;
+    if (inTree.length > 0) copied.push({ name: module.name, label, files: inTree });
+    if (notInTree.length > 0) outside.push({ name: module.name, label, files: notInTree });
   }
   return { copied, outside };
 }
@@ -209,7 +213,10 @@ export function copyPrebuiltModules(
  * dependencies.
  */
 export function copyHostedFiles(
-  hosted: { modules: readonly PrebuiltModule[]; components: ReadonlyArray<{ name: ModuleName; templatePath: string }> },
+  hosted: {
+    modules: readonly PrebuiltModule[];
+    components: ReadonlyArray<{ name: ModuleName; templatePath: string; packageName?: string; from?: string }>;
+  },
   projectDir: string,
   outDir: string,
   lockFile?: string
@@ -218,12 +225,20 @@ export function copyHostedFiles(
   const modules = hosted.modules.filter((m) => !inNodeModules(m.componentPath));
   const result = copyPrebuiltModules(modules, projectDir, outDir);
   const extras = new Map<string, string[]>();
-  const add = (name: string, path: string): void => {
+  const labels = new Map<string, string>();
+  const add = (name: string, path: string, label = name): void => {
     if (inNodeModules(path)) return;
     extras.set(name, [...(extras.get(name) ?? []), path]);
+    labels.set(name, label);
   };
   for (const module of modules) if (module.package) add(module.package.from, module.package.manifestPath);
-  for (const component of hosted.components) add(component.name, component.templatePath);
+  for (const component of hosted.components) {
+    add(
+      component.name,
+      component.templatePath,
+      component.packageName !== undefined && component.from !== undefined ? `${component.packageName} of ${component.from}` : component.name
+    );
+  }
   if (lockFile !== undefined && isFile(lockFile) && hosted.modules.some((m) => m.package)) add("hypen.lock.json", lockFile);
   const root = resolve(projectDir);
   for (const [name, files] of extras) {
@@ -238,7 +253,7 @@ export function copyHostedFiles(
       }
       copied.push(target);
     }
-    if (copied.length > 0) result.copied.push({ name: name as ModuleName, files: copied });
+    if (copied.length > 0) result.copied.push({ name: name as ModuleName, label: labels.get(name) ?? name, files: copied });
   }
   return result;
 }

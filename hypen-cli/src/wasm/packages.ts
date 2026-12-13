@@ -78,18 +78,61 @@ export function withPackageErrors<T>(body: () => T): T {
   }
 }
 
+// ── names shown to people ───────────────────────────────────────────────────
+
+/**
+ * How a name a package brings is said to a person: the name its author
+ * wrote, with the package — `"Cart" of @acme/checkout`. The name it is
+ * installed under (`AcmeCheckout__Cart`) is an implementation detail and is
+ * only ever added as a parenthesis, when it differs.
+ */
+export function packageNameLabel(packageName: string, from: string, installed: string, exported: boolean): string {
+  const how = installed === packageName ? "" : exported ? ` (installed as ${installed})` : ` (internal; installed as ${installed})`;
+  return `"${packageName}" of ${from}${how}`;
+}
+
+/** A hosted module for a message: its own name, or {@link packageNameLabel} for a package's. */
+export function hostedModuleLabel(module: PrebuiltModule): string {
+  return module.package === undefined
+    ? `"${module.name}"`
+    : packageNameLabel(module.package.name, module.package.from, module.name, module.package.exported);
+}
+
 // ── templates ───────────────────────────────────────────────────────────────
 
 /**
- * The component names a `.hypen` template uses: capitalised identifiers in
- * tag position (`Cart {}`, `Header()`, a bare `Divider`), outside strings
- * and comments. The declared `module X` / `component X` name is not a use.
+ * `source` with every string literal emptied (`""`) and every comment
+ * removed, in ONE pass — so a `//` inside a string (`Image("https://…")`)
+ * is not a comment, and a quote inside a comment does not open a string.
  */
-export function templateRefs(source: string): Set<string> {
-  const code = source
-    .replace(/\/\/[^\n]*/g, "")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+export function stripStringsAndComments(source: string): string {
+  let out = "";
+  for (let i = 0; i < source.length; ) {
+    const ch = source[i] as string;
+    const next = source[i + 1];
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < source.length && source[j] !== ch) j += source[j] === "\\" ? 2 : 1;
+      out += '""';
+      i = j + 1;
+    } else if (ch === "/" && next === "/") {
+      const end = source.indexOf("\n", i);
+      i = end === -1 ? source.length : end;
+    } else if (ch === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      out += " ";
+      i = end === -1 ? source.length : end + 2;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** {@link templateRefs} without the engine: a scan of the text. */
+export function scanTemplateRefs(source: string): Set<string> {
+  const code = stripStringsAndComments(source);
   const refs = new Set<string>();
   for (const match of code.matchAll(/(^|[^.@\w])([A-Z][A-Za-z0-9_]*)\b/g)) {
     const before = code.slice(0, match.index + (match[1] ?? "").length);
@@ -99,6 +142,37 @@ export function templateRefs(source: string): Set<string> {
     refs.add(match[2] as string);
   }
   return refs;
+}
+
+type ListTemplateComponents = (source: string) => unknown;
+
+/**
+ * The component names a `.hypen` template uses, outside strings and
+ * comments; the declared `module X` / `component X` name is not a use.
+ *
+ * With an `@hypen-space/server` that has `listTemplateComponents` (the
+ * engine's parser: component references in document order) that is the
+ * answer. Otherwise — an older server, or a template the parser rejects,
+ * which other checks report — the text is scanned: capitalised identifiers
+ * in tag position. The scan may name a few things that are not components
+ * (a bare value like `.color(Red)`), never fewer than the template uses;
+ * its callers only ask "does this template use one of these known names".
+ */
+export function templateRefs(
+  source: string,
+  list: ListTemplateComponents | undefined = (hypenServer as { listTemplateComponents?: ListTemplateComponents }).listTemplateComponents
+): Set<string> {
+  if (typeof list === "function") {
+    try {
+      let names = list(source);
+      if (typeof names === "string") names = JSON.parse(names) as unknown;
+      if (Array.isArray(names) && names.every((n) => typeof n === "string")) return new Set(names as string[]);
+    } catch {
+      // Not parseable (or an engine without the function behind the
+      // wrapper): fall through to the scan.
+    }
+  }
+  return scanTemplateRefs(source);
 }
 
 /**
@@ -583,25 +657,26 @@ export function resolveHosted(config: WasmConfig, projectDir: string, options: R
     // Only what a package EXPORTS can meet another name — its internal
     // names are namespaced (and so are claimed here without ever clashing,
     // unless someone names a component like a namespaced one).
-    const owners = new Map<string, { name: string; owner: string; field: string }>();
-    const claim = (name: string, owner: string, field: string, renameHint: string): void => {
-      const other = owners.get(name.toLowerCase());
+    const owners = new Map<string, { label: string; field: string }>();
+    /** `label` is how the name is said to a person; `shown` the name the error is about. */
+    const claim = (installed: string, label: string, shown: string, field: string, renameHint: string): void => {
+      const other = owners.get(installed.toLowerCase());
       if (other !== undefined) {
         throw new BuildError(
-          `Name collision: "${name}" (${owner}) and "${other.name}" (${other.owner}) would both be the component / state scope "${name.toLowerCase()}".`,
+          `Name collision: ${label} and ${other.label} would both be the component / state scope "${installed.toLowerCase()}".`,
           {
             code: "MODULE_NAME_COLLISION",
-            module: name,
+            module: shown,
             file: CONFIG_FILE,
             field,
             hint: renameHint,
           }
         );
       }
-      owners.set(name.toLowerCase(), { name, owner, field });
+      owners.set(installed.toLowerCase(), { label, field });
     };
     for (const module of legacy) {
-      claim(module.name, `${CONFIG_FILE} ${module.field}`, module.field, `rename one of the two declarations`);
+      claim(module.name, `"${module.name}" (${CONFIG_FILE} ${module.field})`, module.name, module.field, `rename one of the two declarations`);
     }
     for (const use of packages) {
       const { from, field } = use.declaration;
@@ -610,9 +685,19 @@ export function resolveHosted(config: WasmConfig, projectDir: string, options: R
           ? `both are names their packages export: install one under another name (\`hypen add ${from} --as ${packageName}=<NewName>\`), or leave it out (\`only\`)`
           : `"${packageName}" is internal to ${from} and installed under its namespace; give the package another one ("namespace" in ${field})`;
       for (const module of use.modules) {
-        claim(module.name, from, field, hint(module.package?.name ?? module.name, module.package?.exported ?? true));
+        const packageName = module.package?.name ?? module.name;
+        const exported = module.package?.exported ?? true;
+        claim(module.name, packageNameLabel(packageName, from, module.name, exported), packageName, field, hint(packageName, exported));
       }
-      for (const component of use.components) claim(component.name, from, field, hint(component.packageName, component.exported));
+      for (const component of use.components) {
+        claim(
+          component.name,
+          packageNameLabel(component.packageName, from, component.name, component.exported),
+          component.packageName,
+          field,
+          hint(component.packageName, component.exported)
+        );
+      }
     }
 
     const own = options.componentsDir !== undefined ? appComponents(options.componentsDir) : null;
@@ -629,16 +714,21 @@ export function resolveHosted(config: WasmConfig, projectDir: string, options: R
           // Only an exported name can meet one of the app's: a template-only
           // component of the app named like it would shadow it silently, and
           // a module would fight over one scope.
+          const what = brought.isModule ? "module" : "component";
           throw new BuildError(
-            `Name collision: ${from} ${brought.exported ? "exports" : "installs"} ${brought.isModule ? "the module" : "the component"} "${brought.name}", and the app has its own "${mine.name}" (${relative(root, mine.template) || mine.template}).`,
+            (brought.exported
+              ? `Name collision: ${from} exports the ${what} "${brought.name}"` +
+                (brought.name !== brought.packageName ? ` (its "${brought.packageName}", installed under that name)` : "")
+              : `Name collision: ${from} installs its internal ${what} "${brought.packageName}" under the name "${brought.name}"`) +
+              `, and the app has its own "${mine.name}" (${relative(root, mine.template) || mine.template}).`,
             {
               code: "MODULE_NAME_COLLISION",
-              module: brought.name,
+              module: brought.packageName,
               file: CONFIG_FILE,
               field,
               hint: brought.exported
                 ? `install it under another name: \`hypen add ${from} --as ${brought.packageName}=<NewName>\` — or rename the app's own ${mine.name}`
-                : `"${brought.name}" is how ${from} installs its internal "${brought.packageName}": rename the app's own ${mine.name}, or give the package another namespace ("namespace" in ${field})`,
+                : `rename the app's own ${mine.name}, or give the package another namespace ("namespace" in ${field}) — internal names are installed as <Namespace>__<Name> so they cannot meet the app's ordinary names`,
             }
           );
         }

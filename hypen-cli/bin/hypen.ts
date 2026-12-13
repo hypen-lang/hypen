@@ -1056,11 +1056,11 @@ async function buildProject(options: {
         for (const note of hosted.notes) console.warn(`\n  ${yellow("Note:")} ${note}`);
         const { copied, outside } = copyHostedFiles(hosted, process.cwd(), outDir, resolve("hypen.lock.json"));
         for (const module of copied) {
-          for (const file of module.files) console.log(`    ${yellow(file)} ${dim(`(prebuilt ${module.name})`)}`);
+          for (const file of module.files) console.log(`    ${yellow(file)} ${dim(`(prebuilt ${module.label})`)}`);
         }
         for (const module of outside) {
           console.warn(
-            `\n  ${yellow("Warning:")} prebuilt module ${module.name} lives outside the project ` +
+            `\n  ${yellow("Warning:")} prebuilt module ${module.label} lives outside the project ` +
               `(${module.files.join(", ")}); it was not copied — ship it with the build yourself.`
           );
         }

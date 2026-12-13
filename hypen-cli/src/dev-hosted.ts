@@ -416,7 +416,7 @@ export class DevPrebuiltModules {
     if (this.components.length === 0 && this.componentsStamp === "[]") return;
     if (typeof server.components !== "function") {
       throw new BuildError(
-        `Packages bring template-only components (${this.components.map((c) => c.name).join(", ")}), but the ` +
+        `Packages bring template-only components (${this.components.map((c) => `${c.packageName} of ${c.from}`).join(", ")}), but the ` +
           "project's @hypen-space/server cannot register them.",
         {
           code: "PREBUILT_UNSUPPORTED_TARGET",
@@ -431,11 +431,25 @@ export class DevPrebuiltModules {
   }
   private componentsStamp = "[]";
 
+  /**
+   * `line` with the names package internals are installed under
+   * (`AcmeCheckout__Cart`, scope `acmecheckout__cart` — what the engine's
+   * reports carry) put back as the names people know (`Cart`).
+   */
+  private humanize(line: string): string {
+    let out = line;
+    for (const module of this.modules) {
+      if (module.package === undefined || module.package.name === module.name) continue;
+      out = out.replace(new RegExp(`\\b${module.name}\\b`, "gi"), module.package.name);
+    }
+    return out;
+  }
+
   private printFailure(failure: HostedModuleFailure): void {
     const [title, ...rest] = formatHostedFailure(failure);
     const mark = failure.kind === "recovered" ? yellow("↻") : boldYellow("✖");
-    this.print.error(`\n  ${mark} ${title}`);
-    for (const line of rest) this.print.error(`  ${line}`);
+    this.print.error(`\n  ${mark} ${this.humanize(title ?? "")}`);
+    for (const line of rest) this.print.error(`  ${this.humanize(line)}`);
     this.print.error("");
   }
 

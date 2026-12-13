@@ -537,7 +537,9 @@ async function runBuild<S, P>(builder: ModuleBuilder<S, P>, plan: BuildPlan): Pr
         copyFileSync(module.componentPath, join(staging.stageDir, wasmFileName(module.name)));
         writeFileSync(join(staging.stageDir, uiFileName(module.name)), template);
         entries.push(statefulEntry(module.name, grants));
-        say(`  ${pink("copying")} ${module.name} ${dim(module.package ? `(${module.package.from})` : "(prebuilt)")}`);
+        // A package module by the name its author gave it; the installed
+        // (namespaced) name is what the files below are called.
+        say(`  ${pink("copying")} ${module.package?.name ?? module.name} ${dim(module.package ? `(${module.package.from})` : "(prebuilt)")}`);
         say(`    ${dim("→")} ${wasmFileName(module.name)} ${dim("+")} ${uiFileName(module.name)}`);
       }
 
