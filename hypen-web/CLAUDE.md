@@ -210,7 +210,34 @@ lives:
   `grants.aliases` directly; `RemoteServer.assertHostedGrants` checks the alias target exists.
 - `RemoteServer.components({ Name: template })` registers template-only components that do not
   live in the `.source()` directory (a package's stateless components).
-- Tests: `tests/hosted-module-packages.test.ts`.
+- Hardening and diagnostics (same files): records keyed by module / package names are
+  prototype-free (`dict()`, `ownEntry()`; `__proto__` is not a module name); a manifest entry
+  that leaves the package through a symlink is `MANIFEST_PATH_ESCAPES`; a module / component
+  installed under a built-in element's name is `BUILTIN_NAME` (`builtInElementNamed`, from
+  `BUILT_IN_PRIMITIVES` in `discovery.ts` + the structural names); unknown grant / option keys
+  name the key and the version mismatch (`assertKnownKeys`); `HOSTED_FEATURES` is the feature-id
+  list tooling checks; `hostedModuleDisplayName()` (core) names a package's module by its own
+  name and package, the namespaced name second.
+- `loadHostedManifest()` reads what `hypen dev` resolved for a server-entry project
+  (`HYPEN_HOSTED_MANIFEST`); `listTemplateComponents()` (`template-rename.ts`) wraps the engine
+  helper of that name.
+- Tests: `tests/hosted-module-packages.test.ts`, `tests/hosted-package-hardening.test.ts`,
+  `tests/hosted-manifest-and-template-list.test.ts`.
+
+## Hosted module sandbox, resume, and client state writes
+
+- `packages/module-host/src/wasi.ts` links a sandboxed `wasi:cli` (no env / args / cwd, closed
+  stdin, `exit` throws `ModuleExit`, stdout / stderr to `JsModuleHostOptions.onModuleOutput` →
+  `hostedModules({ onModuleOutput })`); preview2-shim's `cli` and `filesystem` are never loaded.
+  Tests: `packages/module-host/tests/wasi-sandbox.test.ts`.
+- Resume: a session snapshot holds hosted state (`HostedModuleSession.resumableStates()`), and a
+  resumed session mounts each hosted module with it (`mount(def, { state })` →
+  `engine.registerHostedModule(scope, { state })`, the engine's sixth argument, behind
+  `BaseEngine.supportsHostedResume` = `hostedFeatures()` includes `"resume-state"`). Fallbacks
+  to `init` are reported as kind `"recovered"`. Tests: `tests/hosted-modules-resume.test.ts`.
+- A client's `updateState` message (Studio's state editor) is refused unless the host opted in:
+  `RemoteServer.allowClientStateUpdates()` / `SessionHost.clientStateUpdates` / the DO's
+  `clientStateUpdates`. Tests: `tests/remote-client-state-update.test.ts`.
 
 ## Rust device broker (WASM) — RFC 001
 

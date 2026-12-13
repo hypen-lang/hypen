@@ -75,6 +75,7 @@ export interface WasmModuleGrants {
   aliases?: Readonly<Record<string, string>>;
 }
 
+/** The options of {@link wasmModule}: one hosted module, by hand or (`from`) out of a package. */
 export interface WasmModuleOptions {
   /**
    * The component tag (`Pricing {}` in templates); lowercased, the state
@@ -668,6 +669,7 @@ function packageError(err: unknown): unknown {
   });
 }
 
+/** The options of {@link loadWasmPackage}. */
 export interface LoadWasmPackageOptions {
   /**
    * What each module may do, by module name. A module without an entry is
@@ -1018,6 +1020,7 @@ export interface LoadedWasmModules {
   templates: Array<{ name: string; template: string }>;
 }
 
+/** The options of {@link loadWasmModules}. */
 export interface LoadWasmModulesOptions {
   /** Load only these modules (by name). Default: every module in the manifest. */
   only?: readonly string[];

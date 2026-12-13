@@ -12,6 +12,7 @@
 /** One emitted file: `[relative name, bytes]`. */
 export type TranspiledFile = [string, Uint8Array];
 
+/** What {@link transpileComponent} produced. */
 export interface TranspileResult {
   files: TranspiledFile[];
   /** Interfaces the component imports (unversioned, e.g. `wasi:io/streams`). */

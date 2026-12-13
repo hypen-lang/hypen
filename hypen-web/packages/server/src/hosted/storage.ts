@@ -53,6 +53,7 @@ export type HostedStorageChoice =
   | HostedStorageBackends
   | HostedStorageBackend;
 
+/** `hostedModules({ storage })`: decides whose storage a session's modules use. */
 export type HostedStorageResolver = (session: Session) => HostedStorageChoice;
 
 /** In-memory backend. */

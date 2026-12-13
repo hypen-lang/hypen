@@ -754,6 +754,7 @@ export class DeferredHttpQueue {
 /** The `error.kind` of a failed completion (`HttpFailureKind`). */
 export type HttpFailureKind = "network" | "timeout" | "denied" | "too-large" | "invalid-response";
 
+/** Every {@link HttpFailureKind}, in the WIT's order. */
 export const HTTP_FAILURE_KINDS: readonly HttpFailureKind[] = [
   "network",
   "timeout",

@@ -35,6 +35,7 @@ export const PACKAGE_MANIFEST_FILE = "hypen-modules.json";
 export const PACKAGE_MANIFEST_VERSION = 1;
 /** The app-side record of reviewed packages, next to `hypen.json`. */
 export const MODULE_LOCK_FILE = "hypen.lock.json";
+/** The lock format this code reads and writes (`"hypenLock": 1`). */
 export const MODULE_LOCK_VERSION = 1;
 
 // ── errors ──────────────────────────────────────────────────────────────────
@@ -69,6 +70,7 @@ export type ModulePackageErrorCode =
   /** A `namespace`, `as` or `map` entry that cannot be applied. */
   | "NAMING_INVALID";
 
+/** What a {@link ModulePackageError} carries besides its message. */
 export interface ModulePackageErrorInfo {
   code: ModulePackageErrorCode;
   /** The package the failure concerns (its `from`, or manifest name). */
@@ -81,6 +83,7 @@ export interface ModulePackageErrorInfo {
   cause?: unknown;
 }
 
+/** A module package (or its lock) that cannot be used, with a stable `code`, the place to look and a hint. */
 export class ModulePackageError extends Error {
   readonly code: ModulePackageErrorCode;
   readonly package?: string;
@@ -427,6 +430,7 @@ export interface PackageComponent {
   template: string;
 }
 
+/** A `hypen-modules.json`, parsed. */
 export interface PackageManifest {
   /** The package's name (an npm name when it is published). */
   name: string;
@@ -647,6 +651,7 @@ export interface ResolvedPackageModule extends PackageModule {
   size: number;
 }
 
+/** A template-only component of a package on disk (`templatePath` is absolute). */
 export interface ResolvedPackageComponent extends PackageComponent {
   templatePath: string;
 }
@@ -925,6 +930,7 @@ export interface PackageNaming {
   renames: Record<string, string>;
 }
 
+/** How {@link planPackageNames} installs a package in one app. */
 export interface PackageNamingOptions {
   /** Override the namespace derived from the manifest's name. */
   namespace?: string;
@@ -1089,6 +1095,7 @@ export interface LockedModule {
   requests: ModuleRequests;
 }
 
+/** One package as it was reviewed (`hypen add`). */
 export interface LockedPackage {
   /** The manifest's `name` (differs from the key for a path). */
   name: string;

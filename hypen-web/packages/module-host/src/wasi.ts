@@ -60,6 +60,7 @@ export class ModuleExit extends Error {
   }
 }
 
+/** The WASI interfaces a module is linked against (see the header of this file). */
 export interface WasiImports {
   /** Always-linked interfaces with no per-module state (clocks, io, random, the empty filesystem). */
   base: Record<string, unknown>;
@@ -238,6 +239,7 @@ export function sandboxedCli(io: Ns, clocks: Ns, sink?: ModuleOutputSink): Recor
   };
 }
 
+/** Load the shim-backed interfaces once (lazily: the shim starts a worker on Node). */
 export function loadWasiImports(): Promise<WasiImports> {
   cached ??= (async () => {
     const [io, clocks, random, http] = (await Promise.all([

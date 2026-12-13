@@ -452,6 +452,12 @@ function isTrap(e: unknown): boolean {
   return e instanceof WebAssembly.RuntimeError || e instanceof RangeError || e instanceof ModuleExit;
 }
 
+/**
+ * The module host the engine's `BridgedHost` drives: registers components,
+ * prepares them (async), and serves the synchronous instantiate / init /
+ * dispatch / lifecycle calls. One host has one storage and one ACL context;
+ * give each user (session) its own.
+ */
 export class JsModuleHost {
   #components = new Map<string, ComponentEntry>();
   #instances = new Map<number, InstanceEntry>();

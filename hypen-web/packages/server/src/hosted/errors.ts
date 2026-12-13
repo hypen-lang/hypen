@@ -50,6 +50,7 @@ export type HostedModuleSetupCode =
   /** A package requests more than was reviewed with `hypen add`. */
   | "REQUESTS_CHANGED";
 
+/** What a {@link HostedModuleSetupError} carries besides its message. */
 export interface HostedModuleSetupInfo {
   code: HostedModuleSetupCode;
   /** The module the failure concerns. */
@@ -63,6 +64,7 @@ export interface HostedModuleSetupInfo {
   cause?: unknown;
 }
 
+/** A hosted module that cannot be declared, loaded or prepared: a stable `code`, the module / file / field concerned, and a hint. */
 export class HostedModuleSetupError extends Error {
   readonly code: HostedModuleSetupCode;
   readonly module?: string;
@@ -81,6 +83,7 @@ export class HostedModuleSetupError extends Error {
   }
 }
 
+/** Whether `err` is a {@link HostedModuleSetupError} — by shape, so it also holds across two copies of this package. */
 export function isHostedModuleSetupError(err: unknown): err is HostedModuleSetupError {
   return (
     err instanceof Error &&

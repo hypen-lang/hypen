@@ -29,6 +29,7 @@
  * one module handles); it never admits a `__hypen_*` name. */
 export type UnboundClientActions = readonly string[] | "any";
 
+/** The action name a renderer wraps a UI event in: `{ node, action, payload }`. */
 export const UI_ACTION_ENVELOPE = "__hypen_dispatch";
 
 const RESERVED_PREFIX = "__hypen_";
@@ -51,6 +52,7 @@ export class ClientActionRefused extends Error {
   }
 }
 
+/** The slice of the engine that admission needs. */
 export interface ClientActionEngine {
   /** False on a WASM artifact that predates the engine's client entry. */
   readonly hasClientActionEntry: boolean;

@@ -109,6 +109,7 @@ export interface HostedHttpRequestInfo {
   hop: number;
 }
 
+/** What else an {@link HttpEgressPolicy} is told about the request. */
 export interface HostedHttpRequestContext {
   /** The session the module runs on. */
   sessionId: string;
@@ -213,6 +214,7 @@ export interface PerformedHttpRequest {
   refusedHost?: string;
 }
 
+/** What {@link performHttpRequest} needs from the session it runs for. */
 export interface PerformHttpOptions {
   fetch: HostedFetch;
   module: string;

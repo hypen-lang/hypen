@@ -339,6 +339,7 @@ function guarded<T>(fn: () => T): T {
   }
 }
 
+/** Where a host keeps module storage, and how much of it a module may use. */
 export interface HostStorageOptions {
   /** Backend for the `local` and `app` scopes. Default: {@link defaultStorageBackend}. */
   storage?: StorageBackend;
