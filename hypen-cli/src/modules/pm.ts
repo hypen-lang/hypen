@@ -46,8 +46,37 @@ export function detectPackageManager(projectDir: string): PackageManager {
   return "bun";
 }
 
-/** The command that adds `spec` WITHOUT running lifecycle scripts. */
+/**
+ * Whether the project's Yarn is Berry (2+): its `packageManager` field says
+ * so, or it has a `.yarnrc.yml`, or its lockfile is in Berry's format
+ * (`__metadata:`). Classic (1.x) and Berry take different flags.
+ */
+export function isYarnBerry(projectDir: string): boolean {
+  const declared = readJson(join(projectDir, "package.json")).packageManager;
+  const version = typeof declared === "string" ? /^yarn@(\d+)/.exec(declared)?.[1] : undefined;
+  if (version !== undefined) return Number(version) >= 2;
+  if (existsSync(join(projectDir, ".yarnrc.yml"))) return true;
+  try {
+    return /^__metadata:/m.test(readFileSync(join(projectDir, "yarn.lock"), "utf8").slice(0, 4096));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The command that adds `spec` WITHOUT running lifecycle scripts. An argv,
+ * never a shell line; `spec` is one argument and must not look like an
+ * option.
+ *
+ * @throws {BuildError} `SPEC_NOT_FOUND` for an option-like spec.
+ */
 export function addCommand(pm: PackageManager, spec: string, projectDir: string): string[] {
+  if (spec.startsWith("-") || /[\s\x00-\x1f\x7f]/.test(spec) || spec === "") {
+    throw new BuildError(`${JSON.stringify(spec)} is not a package spec.`, {
+      code: "SPEC_NOT_FOUND",
+      hint: "pass a package name (@acme/checkout, @acme/checkout@^1.2) or a file: spec; options are not passed through to the package manager",
+    });
+  }
   switch (pm) {
     case "bun":
       return ["bun", "add", "--ignore-scripts", spec];
@@ -57,13 +86,16 @@ export function addCommand(pm: PackageManager, spec: string, projectDir: string)
       return ["pnpm", "add", "--ignore-scripts", spec];
     case "yarn":
       // Yarn 2+ has no --ignore-scripts on `add`; `--mode=skip-build` is its equivalent.
-      return existsSync(join(projectDir, ".yarnrc.yml"))
+      return isYarnBerry(projectDir)
         ? ["yarn", "add", "--mode=skip-build", spec]
         : ["yarn", "add", "--ignore-scripts", spec];
   }
 }
 
 export function removeCommand(pm: PackageManager, name: string): string[] {
+  if (name.startsWith("-") || nameOfSpec(name) !== name) {
+    throw new BuildError(`${JSON.stringify(name)} is not a package name.`, { code: "SPEC_NOT_FOUND", hint: "remove the dependency with your package manager" });
+  }
   return pm === "npm" ? ["npm", "uninstall", "--no-audit", "--no-fund", name] : [pm, "remove", name];
 }
 

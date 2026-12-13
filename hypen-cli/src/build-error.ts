@@ -101,13 +101,13 @@ export type BuildErrorCode =
   | "UNGRANTED_IMPORT"
   /** An app template uses a package name the package does not export. */
   | "NOT_EXPORTED"
-  /** A rename (`--as`) that cannot be made sound. */
   /** A package `namespace` / `map` entry (or a name it leads to) that cannot be applied. */
   | "NAMING_INVALID"
   /** A package template that cannot be rewritten to its installed names. */
   | "TEMPLATE_INVALID"
   /** A `map` that points a name at a module the app does not have. */
   | "MAP_TARGET_UNKNOWN"
+  /** A rename (`--as`) that cannot be made sound. */
   | "RENAME_UNSOUND"
   /** `--only` leaves out something a selected template needs. */
   | "ONLY_INCOMPLETE"
@@ -115,7 +115,7 @@ export type BuildErrorCode =
   | "SPEC_NOT_FOUND"
   /** A tarball that is not a readable .tgz. */
   | "TARBALL_INVALID"
-  /** A tarball entry that would escape the extraction directory (or a link). */
+  /** A tarball entry that would escape the extraction directory, a link, or an archive over the size caps. */
   | "TARBALL_UNSAFE"
   /** Non-interactive `hypen add` without a decision for every request. */
   | "CONSENT_REQUIRED"
@@ -125,6 +125,8 @@ export type BuildErrorCode =
   | "FLAG_INVALID"
   /** hypen.json (or hypen.lock.json) cannot be written. */
   | "CONFIG_NOT_WRITABLE"
+  /** hypen.json / hypen.lock.json changed on disk between being read and being written. */
+  | "CONFIG_CHANGED"
   /** `hypen remove` / `hypen add` named something that is not installed. */
   | "NOT_INSTALLED"
   /** `hypen pack` has no npm name for the package. */

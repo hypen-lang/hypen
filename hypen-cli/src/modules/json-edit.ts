@@ -151,7 +151,9 @@ function find(root: JsonNode, path: readonly string[]): { node: JsonNode; depth:
   let depth = 0;
   for (const key of path) {
     if (node.kind !== "object") break;
-    const next = node.members.find((m) => m.key === key);
+    // The LAST member of that name: what `JSON.parse` (the loader) reads
+    // when a key is written twice.
+    const next = node.members.findLast((m) => m.key === key);
     if (next === undefined) break;
     parent = node;
     member = next;
@@ -171,9 +173,11 @@ function find(root: JsonNode, path: readonly string[]): { node: JsonNode; depth:
 export function setJsonPath(text: string, path: readonly string[], value: unknown): string {
   const root = parse(text);
   const unit = indentUnit(text);
+  // What is inserted uses the file's own line endings.
+  const eol = (inserted: string): string => (text.includes("\r\n") ? inserted.replace(/\n/g, "\r\n") : inserted);
   const { node, depth } = find(root, path);
   if (depth === path.length) {
-    return text.slice(0, node.start) + formatJsonValue(value, lineIndent(text, node.start), unit) + text.slice(node.end);
+    return text.slice(0, node.start) + eol(formatJsonValue(value, lineIndent(text, node.start), unit)) + text.slice(node.end);
   }
   if (node.kind !== "object") {
     throw new JsonEditError(`"${path.slice(0, depth).join(".")}" is not an object`);
@@ -186,12 +190,12 @@ export function setJsonPath(text: string, path: readonly string[], value: unknow
   if (last !== undefined) {
     const indent = lineIndent(text, last.start);
     const insert = `,\n${indent}${JSON.stringify(key)}: ${formatJsonValue(nested, indent, unit)}`;
-    return text.slice(0, last.value.end) + insert + text.slice(last.value.end);
+    return text.slice(0, last.value.end) + eol(insert) + text.slice(last.value.end);
   }
   const outer = lineIndent(text, node.start);
   const indent = outer + unit;
   const object = `{\n${indent}${JSON.stringify(key)}: ${formatJsonValue(nested, indent, unit)}\n${outer}}`;
-  return text.slice(0, node.start) + object + text.slice(node.end);
+  return text.slice(0, node.start) + eol(object) + text.slice(node.end);
 }
 
 /**

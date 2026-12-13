@@ -13,7 +13,7 @@
  *   they were allowed to do*.
  */
 
-import { existsSync, renameSync, rmSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { BuildError } from "../build-error.js";
 import { parseWasmConfig, type WasmConfig } from "../wasm/config.js";
@@ -69,10 +69,42 @@ function writeAtomically(file: string, content: string): void {
   }
 }
 
-/** Write hypen.json and hypen.lock.json; an empty lock removes the file. */
+/** A file's text now, `null` when it does not exist (or cannot be read). */
+function currentText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write hypen.json and hypen.lock.json; an empty lock removes the file.
+ *
+ * `text` and `lock` were computed from what {@link openAppProject} read. A
+ * consent prompt can sit open for minutes in between, so both files are
+ * compared with what was read first: when either changed meanwhile (an
+ * editor, another `hypen add`) nothing is written — writing would silently
+ * undo that change.
+ *
+ * @throws {BuildError} `CONFIG_CHANGED`, `CONFIG_NOT_WRITABLE`.
+ */
 export function saveAppProject(project: AppProject, text: string, lock: ModuleLock): void {
-  if (text !== project.text) writeAtomically(project.file, text);
   const lockFile = join(project.dir, MODULE_LOCK_FILE);
+  const changed =
+    currentText(project.file) !== project.text
+      ? project.file
+      : JSON.stringify(withPackageErrors(() => readModuleLock(project.dir))) !== JSON.stringify(project.lock)
+        ? lockFile
+        : null;
+  if (changed !== null) {
+    throw new BuildError(`${changed} was changed by something else while this command was running; nothing was written.`, {
+      code: "CONFIG_CHANGED",
+      file: changed,
+      hint: "run the command again: it starts from the file as it is now",
+    });
+  }
+  if (text !== project.text) writeAtomically(project.file, text);
   if (Object.keys(lock).length === 0) {
     if (existsSync(lockFile)) rmSync(lockFile);
   } else {

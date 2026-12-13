@@ -9,12 +9,15 @@
  * - only regular files and directories are created; links, devices and
  *   FIFOs are refused, not skipped;
  * - every entry path is checked to stay inside the target, before anything
- *   is written — a bad entry means nothing is extracted.
+ *   is written — a bad entry means nothing is extracted;
+ * - the archive is bounded: compressed size, unpacked size and entry count
+ *   are capped (`TARBALL_LIMITS`), so a few kilobytes of gzip cannot expand
+ *   into gigabytes of memory or disk.
  *
  * Nothing in the archive is executed.
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, relative, resolve } from "path";
 import { gunzipSync, gzipSync } from "zlib";
 import { BuildError } from "../build-error.js";
@@ -26,6 +29,28 @@ interface TarEntry {
 }
 
 const BLOCK = 512;
+
+/**
+ * Upper bounds on a module tarball. A real package is a handful of `.wasm`
+ * components (100 KB – ~15 MB each for a TS-built one), templates and JSON;
+ * these are far above that and far below what would hurt the machine.
+ */
+export const TARBALL_LIMITS = {
+  /** The `.tgz` file itself. */
+  compressedBytes: 256 * 1024 * 1024,
+  /** The archive once decompressed (headers included). */
+  unpackedBytes: 512 * 1024 * 1024,
+  /** Files + directories. */
+  entries: 10_000,
+} as const;
+
+function tooLarge(tarball: string, what: string): BuildError {
+  return new BuildError(`${tarball}: refusing to extract: ${what}.`, {
+    code: "TARBALL_UNSAFE",
+    file: tarball,
+    hint: "a module package is a few .wasm components and templates; this archive is not one (or is hostile) — do not install it",
+  });
+}
 
 function field(block: Uint8Array, offset: number, length: number): string {
   const slice = block.subarray(offset, offset + length);
@@ -88,6 +113,10 @@ function readEntries(tarball: string, bytes: Uint8Array): TarEntry[] {
     }
     longName = undefined;
     if (type === "g") continue; // global pax header: no file
+    if (path.includes("\0")) throw unsafe(tarball, path.replace(/\0/g, "\\0"), "its path contains a NUL byte");
+    if (entries.length >= TARBALL_LIMITS.entries) {
+      throw tooLarge(tarball, `it has more than ${TARBALL_LIMITS.entries} entries`);
+    }
     if (type === "0" || type === "\0") entries.push({ path, type: "file", data });
     else if (type === "5") entries.push({ path, type: "directory", data: new Uint8Array() });
     else {
@@ -109,9 +138,18 @@ function readEntries(tarball: string, bytes: Uint8Array): TarEntry[] {
  */
 export function extractTarball(tarball: string, target: string): string[] {
   let bytes: Uint8Array;
+  const mb = (n: number): string => `${Math.round(n / 1024 / 1024)} MB`;
+  if (statSync(tarball).size > TARBALL_LIMITS.compressedBytes) {
+    throw tooLarge(tarball, `it is larger than ${mb(TARBALL_LIMITS.compressedBytes)}`);
+  }
   try {
-    bytes = gunzipSync(readFileSync(tarball));
+    bytes = gunzipSync(readFileSync(tarball), { maxOutputLength: TARBALL_LIMITS.unpackedBytes });
   } catch (cause) {
+    // zlib stops at the cap instead of allocating whatever the stream claims.
+    const code = (cause as { code?: unknown } | null)?.code;
+    if (code === "ERR_BUFFER_TOO_LARGE" || (cause instanceof RangeError && /larger than|too large|maxOutputLength/i.test(cause.message))) {
+      throw tooLarge(tarball, `it unpacks to more than ${mb(TARBALL_LIMITS.unpackedBytes)}`);
+    }
     throw new BuildError(`${tarball} is not a gzip-compressed tarball: ${cause instanceof Error ? cause.message : String(cause)}`, {
       code: "TARBALL_INVALID",
       file: tarball,
@@ -160,7 +198,14 @@ export function extractTarball(tarball: string, target: string): string[] {
     }
   } catch (cause) {
     rmSync(root, { recursive: true, force: true });
-    throw cause;
+    // E.g. an entry that is both a file and a directory of other entries,
+    // or a name this filesystem cannot hold.
+    throw new BuildError(`${tarball} could not be extracted: ${cause instanceof Error ? cause.message : String(cause)}`, {
+      code: "TARBALL_INVALID",
+      file: tarball,
+      hint: "nothing was installed; pack the package again with `hypen pack`",
+      cause,
+    });
   }
   return planned.filter((p) => p.entry.type === "file").map((p) => relative(root, p.to));
 }

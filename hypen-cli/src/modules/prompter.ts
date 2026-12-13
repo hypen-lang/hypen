@@ -27,7 +27,17 @@ export function terminalPrompter(): Prompter {
     ask(question) {
       rl ??= createInterface({ input: process.stdin, output: process.stdout });
       const reader = rl;
-      return new Promise((resolve) => reader.question(question, (answer) => resolve(answer)));
+      return new Promise((resolve) => {
+        // Input ending (Ctrl-D, a closed terminal) is an empty answer —
+        // which every question treats as "no" — not a promise that never
+        // settles and lets the process end as if it had succeeded.
+        const ended = (): void => resolve("");
+        reader.once("close", ended);
+        reader.question(question, (answer) => {
+          reader.off("close", ended);
+          resolve(answer);
+        });
+      });
     },
     close() {
       rl?.close();

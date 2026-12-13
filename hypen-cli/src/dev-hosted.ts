@@ -240,6 +240,8 @@ export class DevPrebuiltModules {
   private running: Promise<void> = Promise.resolve();
   /** The set of prebuilt modules changed: a restart is needed (said once). */
   private warnedSetChanged = false;
+  /** `stop()` was called: queued reloads and finished rebuilds no longer touch the server. */
+  private stopped = false;
 
   /**
    * @throws {BuildError} when hypen.json's `wasm` section is malformed or a
@@ -482,6 +484,7 @@ export class DevPrebuiltModules {
   }
 
   private async reloadNow(server: HostedRemoteServer): Promise<void> {
+    if (this.stopped) return;
     let config: WasmConfig;
     let modules: PrebuiltModule[];
     try {
@@ -624,6 +627,7 @@ export class DevPrebuiltModules {
     const run = this.running.then(async () => {
       let rebuilt = false;
       for (const decl of this.config.packages.values()) {
+        if (this.stopped) return;
         if (!decl.source || this.built.get(decl.from)?.origin === "fallback") continue;
         const stamp = DevPrebuiltModules.stampOf(decl, this.options.projectRoot);
         if (this.sourceStamps.get(decl.from) === stamp) continue;
@@ -646,6 +650,7 @@ export class DevPrebuiltModules {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     if (this.sourceTimer) clearTimeout(this.sourceTimer);

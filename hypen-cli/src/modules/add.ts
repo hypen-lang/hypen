@@ -84,6 +84,17 @@ export function classifySpec(spec: string, cwd: string, config: WasmConfig): Mod
       hint: "e.g. `hypen add @acme/checkout`, `hypen add ./vendor/checkout`, `hypen add ./checkout-1.2.0.tgz`",
     });
   }
+  // A spec ends up as an argument of the package manager (and in messages):
+  // one that looks like an option would be read as one (`--registry=…`, `-g`).
+  if (spec.startsWith("-") || /[\x00-\x1f\x7f]/.test(spec)) {
+    throw new BuildError(
+      `${JSON.stringify(spec)} is not a package: ${spec.startsWith("-") ? "it looks like an option" : "it contains control characters"}.`,
+      {
+        code: "SPEC_NOT_FOUND",
+        hint: 'options go after the package (`hypen add @acme/checkout --yes`); a path that starts with "-" is written ./-name',
+      }
+    );
+  }
   if (config.packages.has(spec) && !config.packages.get(spec)?.source) return { kind: "installed", from: spec };
   if (spec.startsWith("file:")) return { kind: "npm", spec };
   const path = resolve(cwd, spec);
@@ -102,6 +113,15 @@ export function classifySpec(spec: string, cwd: string, config: WasmConfig): Mod
       code: "SPEC_NOT_FOUND",
       file: path,
       hint: `"${spec}" looks like a path (resolved against ${cwd}); for an npm package pass its name, e.g. \`hypen add @acme/checkout\``,
+    });
+  }
+  // Not a path that exists: the package manager's to fetch. npm specs have
+  // no whitespace; one that does is a typo'd path or two arguments in one.
+  if (/\s/.test(spec)) {
+    throw new BuildError(`Nothing at ${path}, and ${JSON.stringify(spec)} is not an npm package spec (it contains whitespace).`, {
+      code: "SPEC_NOT_FOUND",
+      file: path,
+      hint: "pass one package: a name (@acme/checkout), a directory or a .tgz",
     });
   }
   return { kind: "npm", spec };
@@ -356,6 +376,29 @@ function parseMap(values: readonly string[], selection: PackageSelection, from: 
   return map;
 }
 
+/**
+ * The directory under `hypen_modules/` a tarball of the package `name` is
+ * extracted to. The name comes from the archive, so it is untrusted: it
+ * must come out as ONE ordinary path segment — never `.`, `..`, a hidden
+ * name (the extraction scratch directories are `.extract-*`) or empty —
+ * because an existing directory there is replaced.
+ */
+export function extractionDirName(name: string): string {
+  const segment = name
+    .replace(/^@/, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[.-]+/, "")
+    .replace(/[.-]+$/, "");
+  if (segment === "") {
+    throw new BuildError(`The package's manifest names it ${JSON.stringify(name)}, which is not a usable package name.`, {
+      code: "MANIFEST_INVALID",
+      field: "name",
+      hint: 'a package name looks like "checkout" or "@acme/checkout"; ask the package\'s author to fix "name" in its hypen-modules.json',
+    });
+  }
+  return segment;
+}
+
 async function acquire(spec: ModuleSpec, project: AppProject, say: (line: string) => void): Promise<{ from: string; manifestPath: string }> {
   switch (spec.kind) {
     case "installed":
@@ -379,8 +422,7 @@ async function acquire(spec: ModuleSpec, project: AppProject, say: (line: string
         extractTarball(spec.path, staged);
         const located = withPackageErrors(() => locateModulePackage(staged, project.dir));
         const { manifest } = withPackageErrors(() => readModulePackage(located.manifestPath));
-        const dirName = manifest.name.replace(/^@/, "").replace(/[^A-Za-z0-9._-]+/g, "-");
-        const target = join(home, dirName);
+        const target = join(home, extractionDirName(manifest.name));
         if (existsSync(target)) {
           say(`  ${dim(`Replacing ${keyOf(target, project.dir)} (a previous extraction of ${manifest.name}).`)}`);
           rmSync(target, { recursive: true, force: true });
