@@ -241,6 +241,34 @@ impl App {
         }))
     }
 
+    /// Dispatch the focused Input's `.onKey` action when `ev` is the key it
+    /// listens for. `None` = no such binding or a different key; the event
+    /// continues through the normal keyboard handling.
+    fn dispatch_input_key_action(&mut self, ev: &KeyEvent) -> Option<bool> {
+        let (id, value, _) = self.focused_input()?;
+        let node = self.tree.get(&id)?;
+        let (key, action, payload_args) = crate::layout::resolve_key_action(node)?;
+        let pressed = match ev.logical_key.as_ref() {
+            Key::Named(NamedKey::Enter) => "Enter",
+            Key::Named(NamedKey::Escape) => "Escape",
+            Key::Named(NamedKey::Tab) => "Tab",
+            Key::Named(NamedKey::ArrowUp) => "ArrowUp",
+            Key::Named(NamedKey::ArrowDown) => "ArrowDown",
+            _ => return None,
+        };
+        if !key.eq_ignore_ascii_case(pressed) {
+            return None;
+        }
+        // Explicit payload args win; otherwise the event payload the DOM
+        // renderer sends (`type` / `key` / `value`).
+        let payload = match payload_args {
+            serde_json::Value::Object(o) if !o.is_empty() => serde_json::Value::Object(o),
+            _ => json!({ "type": "keydown", "key": pressed, "value": value }),
+        };
+        self.module.dispatch_ui_action(&id, &action, Some(payload));
+        Some(true)
+    }
+
     /// Read the current selection of `id`, defaulting to a caret at
     /// the end of `value`.
     pub(super) fn selection_of(&self, id: &str, value: &str) -> Selection {
@@ -642,6 +670,16 @@ impl App {
             self.module
                 .dispatch_action(&binding.action, binding.payload.clone());
             return true;
+        }
+
+        // `.onKey(@actions.x)` on the focused single-line Input: the key it
+        // names (Enter by default) dispatches the action, as the DOM
+        // renderer's keydown listener does. A Textarea keeps Enter for
+        // newlines, so it is left to the handling below.
+        if editing_focused && !self.focused_is_multiline() {
+            if let Some(handled) = self.dispatch_input_key_action(ev) {
+                return handled;
+            }
         }
 
         // Textarea: Enter inserts a newline and Up / Down / Home / End

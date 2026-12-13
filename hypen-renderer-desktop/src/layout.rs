@@ -8234,6 +8234,40 @@ pub(crate) fn resolve_action_payload(node: &crate::tree::Node) -> Option<serde_j
     }
 }
 
+/// Reader for `.onKey(@actions.x)` / `.onKey(key: "Escape", action: @actions.x)`.
+/// Returns `(key, action_name, payload)`; the key defaults to `"Enter"`
+/// (`"Return"` is accepted as a synonym), matching the DOM renderer's
+/// `createKeyHandler`. `None` when no action ref is wired.
+pub(crate) fn resolve_key_action(
+    node: &crate::tree::Node,
+) -> Option<(String, String, serde_json::Value)> {
+    let raw = ["onKey.action", "onKey.0", "onKey"]
+        .iter()
+        .filter_map(|k| node.props.get(*k).and_then(|v| v.as_str()))
+        .find(|v| v.starts_with('@'))?;
+    let stripped = raw.strip_prefix('@').unwrap_or(raw);
+    let action = stripped
+        .strip_prefix("actions.")
+        .unwrap_or(stripped)
+        .to_string();
+    let key = match node.props.get("onKey.key").and_then(|v| v.as_str()) {
+        Some(k) if k.eq_ignore_ascii_case("return") => "Enter".to_string(),
+        Some(k) if !k.is_empty() => k.to_string(),
+        _ => "Enter".to_string(),
+    };
+    let mut obj = serde_json::Map::new();
+    for (name, value) in node.props.iter() {
+        let Some(suffix) = name.strip_prefix("onKey.") else {
+            continue;
+        };
+        if matches!(suffix, "0" | "key" | "action") {
+            continue;
+        }
+        obj.insert(suffix.to_string(), value.clone());
+    }
+    Some((key, action, serde_json::Value::Object(obj)))
+}
+
 /// Generic event-applicator reader. Looks up `<event>.0` (or bare `<event>`)
 /// on `node` and returns `(action_name, payload)` where `payload` is built
 /// from any `<event>.<key>` siblings (e.g. `.onInput(@actions.search,

@@ -3626,6 +3626,44 @@ mod multi_module_routing {
     }
 
     #[test]
+    fn on_key_resolves_the_action_and_its_key_for_an_input() {
+        let mut engine = hypen_engine::Engine::new();
+        engine.set_module(ModuleInstance::new(Module::new("App"), json!({"q": ""})));
+        let collected: Arc<Mutex<Vec<Patch>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = collected.clone();
+        engine.set_render_callback(move |patches| {
+            sink.lock().unwrap().extend(patches.iter().cloned());
+        });
+        let ast = hypen_parser::parse_component(
+            r#"Column {
+                Input(placeholder: "plain").bind(@state.q).onKey(@actions.send)
+                Input(placeholder: "args").bind(@state.q).onKey(@actions.send, from: "box")
+                Input(placeholder: "none").bind(@state.q)
+            }"#,
+        )
+        .expect("parse");
+        engine.render_ir_node(&hypen_engine::ast_to_ir_node(&ast));
+        let raw = std::mem::take(&mut *collected.lock().unwrap());
+        let mut tree = Tree::new();
+        tree.apply_batch(&hypen_engine::TemplateExpander::new().expand(raw));
+        let input = |who: &str| {
+            tree.nodes()
+                .find(|n| n.props.get("placeholder") == Some(&json!(who)))
+                .expect("input present")
+        };
+
+        // Enter is the default key, and the action name loses its `@actions.` prefix.
+        let (key, action, payload) =
+            crate::layout::resolve_key_action(input("plain")).expect("wired");
+        assert_eq!((key.as_str(), action.as_str()), ("Enter", "send"));
+        assert_eq!(payload, json!({}));
+        // Extra arguments are the payload.
+        let (_, _, payload) = crate::layout::resolve_key_action(input("args")).expect("wired");
+        assert_eq!(payload, json!({"from": "box"}));
+        assert!(crate::layout::resolve_key_action(input("none")).is_none());
+    }
+
+    #[test]
     fn input_change_binds_and_fires_on_input_in_the_owning_module() {
         let (mut engine, tree, pass, calls) = two_module_app();
         let beta_input = node_of(&tree, &pass, "Input", "b");
