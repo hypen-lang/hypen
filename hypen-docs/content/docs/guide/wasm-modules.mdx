@@ -14,7 +14,7 @@ A Hypen module does not have to be TypeScript. A module can be a **WebAssembly C
 Modules travel in **packages**: everything one module project builds — its modules (a `.wasm` plus a `.hypen` template each), the template-only components those templates use, and a manifest, `hypen-modules.json`, that lists them and says what each module asks for. You point at the package; you never list its modules by hand.
 
 <Callout type="info">
-Hosted modules run on a server: `hypen dev`, or `RemoteServer` from `@hypen-space/server` on Bun or Node. See [where it runs](#where-it-runs) for the browser SPA build and Cloudflare Workers.
+Hosted modules run on a server: `hypen dev`, or `RemoteServer` from `@hypen-space/server` on Bun or Node. See [where it runs](#where-it-runs) for the browser SPA build and Cloudflare Workers, and [WASM Module Security](/docs/guide/wasm-module-security) for what the sandbox does and does not protect.
 </Callout>
 
 ## Install a package: `hypen add`
@@ -276,7 +276,7 @@ cd dist/pack && npm publish     # publishing is yours to run; hypen pack publish
 
 ## Grants
 
-A hosted module starts with nothing: it can compute over its own state and keep private `local` storage. Everything else is a grant, written where the module is declared.
+A hosted module starts with nothing: it can compute over its own state and keep private `local` storage. Everything else is a grant, written where the module is declared. See [WASM Module Security](/docs/guide/wasm-module-security) for what a grant allows and what the sandbox does not protect.
 
 | Grant | Allows |
 |-------|--------|
@@ -460,9 +460,9 @@ server.hostedModules({
 
 The private-network rule reads the URL, not DNS: a public name that resolves to a private address is not caught. If modules are untrusted, resolve and pin addresses in your `fetch`, or route egress through a proxy that does.
 
-Responses are not followed blindly: the server follows redirects itself, at most five, asking the allowlist, the private-network rule and your hook before each hop. `Authorization` and `Cookie` headers are dropped when a redirect changes origin.
+Responses are not followed blindly: the server follows redirects itself, at most five, asking the allowlist, the private-network rule and your hook before each hop. `Authorization` and `Cookie` headers are dropped when a redirect changes origin. For what these rules leave open, see [What is not protected](/docs/guide/wasm-module-security#what-is-not-protected).
 
-### Limits
+### HTTP limits
 
 | Limit | Value |
 |-------|-------|
