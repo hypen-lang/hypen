@@ -149,6 +149,8 @@ const WASM_MODULE_OPTIONS: readonly string[] = [
  *   an engine build that has the helper, and throws `ENGINE_UNSUPPORTED` otherwise)
  * - `"client-state-updates"`: `RemoteServer.allowClientStateUpdates()` — a client's
  *   `updateState` is refused without it
+ * - `"stop-cleanup"`: `RemoteServer.stop()` closes the connections `listen()` accepted
+ *   (their sessions torn down) and unregisters the hosted definitions it registered
  *
  * An id is never removed or redefined; new capabilities add new ids.
  */
@@ -164,6 +166,7 @@ export const HOSTED_FEATURES: readonly string[] = Object.freeze([
   "hosted-manifest",
   "list-template-components",
   "client-state-updates",
+  "stop-cleanup",
 ]);
 
 /**

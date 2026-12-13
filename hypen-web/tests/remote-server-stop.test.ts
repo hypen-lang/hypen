@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { HypenApp } from "../packages/core/src/app";
 import { RemoteServer } from "../packages/server/src/remote/server";
-import { wasmModule } from "../packages/server/src/hosted";
+import { HOSTED_FEATURES, wasmModule } from "../packages/server/src/hosted";
 import type { OutgoingMessage, SessionTransport } from "../packages/server/src/remote/session";
 import { fixture, flush, hasFixtures, hasServerEngine } from "./hosted-modules-harness";
 
@@ -28,6 +28,10 @@ afterEach(() => {
 });
 
 describe.skipIf(!hasServerEngine)("RemoteServer.stop()", () => {
+  test("is announced to tooling as the stop-cleanup feature", () => {
+    expect(HOSTED_FEATURES).toContain("stop-cleanup");
+  });
+
   test("leaves a createSession() session to the transport's owner, and can be called twice", async () => {
     const { app, entry } = appWith();
     server = new RemoteServer().app(app).module("App", entry);
