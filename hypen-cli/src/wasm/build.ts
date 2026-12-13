@@ -589,7 +589,11 @@ async function runBuild<S, P>(builder: ModuleBuilder<S, P>, plan: BuildPlan): Pr
         `\n  ${boldPink("Done.")} ${stateful.length} module(s)${prebuiltNote}${statelessNote} → ${dim(outWasmDir)}`
       );
       const manifestRel = relative(project.projectDir, join(outWasmDir, MANIFEST_FILE)) || MANIFEST_FILE;
-      say(`  ${dim("Run it:")} ${yellow(`hypen-runtime --app ${manifestRel}`)}\n`);
+      // `hypen run wasm` fetches a verified hypen-runtime for this CLI's
+      // version (src/runtime.ts); the direct command is for a runtime the
+      // user already has.
+      say(`  ${dim("Run it:")} ${yellow("hypen run wasm")} ${dim("(fetches hypen-runtime)")}`);
+      say(`  ${dim("     or:")} ${yellow(`hypen-runtime --app ${manifestRel}`)}\n`);
       return manifest;
     } finally {
       staging.dispose();

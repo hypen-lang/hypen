@@ -14,7 +14,7 @@
 
 import { parseArgs } from "util";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "fs";
-import { join, resolve, dirname, basename } from "path";
+import { join, resolve, dirname, basename, relative } from "path";
 import { execSync } from "child_process";
 import { tmpdir, constants as osConstants } from "os";
 import { fileURLToPath } from "url";
@@ -82,7 +82,8 @@ const HELP = `${renderBanner(VERSION, "Declarative UI framework CLI")}
       ${pink("dev")}               Start the development server (hot reload)
       ${pink("build")}             Build for production (${dim("--target wasm")}: portable WASM modules)
       ${pink("generate")}          Generate component imports
-      ${pink("run")} <platform>    Install and launch on a device (android|ios|desktop)
+      ${pink("run")} <platform>    Install and launch on a device (android|ios|desktop), or run
+                        the wasm build with hypen-runtime (wasm)
 
     ${dim("WASM module packages")}
       ${pink("add")} <package>     Install a WASM module package (npm name, directory, .tgz)
@@ -122,7 +123,8 @@ const HELP = `${renderBanner(VERSION, "Declarative UI framework CLI")}
     --map <M.Name=Mod>  add: where module M uses the app's Name, use the app's Mod
     --uninstall         remove: also remove the npm dependency
     --name <npm-name>   pack: the npm name of the package
-    --no-build          pack: pack the existing build output without rebuilding
+    --no-build          pack: pack the existing build output without rebuilding;
+                        run wasm: run the existing wasm build as is
 
   ${boldYellow("studio / test / run / theme:")}
     --no-open           studio, test: don't open a browser tab
@@ -132,7 +134,10 @@ const HELP = `${renderBanner(VERSION, "Declarative UI framework CLI")}
     --studio            run: open Studio alongside the runner
     --clean             run: re-download the cached runner
     --device <serial>   run android: adb serial to use
-    --runner <path>     run desktop: path to a hypen-browser binary
+    --runner <path>     run desktop / wasm: a hypen-browser / hypen-runtime binary
+    --app <app.json>    run wasm: run this manifest (default: <outDir>/wasm/app.json)
+    --data-dir <dir>    run wasm: persist module storage under <dir>
+    --cache-dir <dir>   run wasm: compiled modules (default: ~/.hypen/runtime-cache)
     --format <f>        theme export: css, android, ios or all (default: all)
 
   ${boldYellow("Examples:")}
@@ -150,6 +155,7 @@ const HELP = `${renderBanner(VERSION, "Declarative UI framework CLI")}
     ${dim("$")} hypen test
     ${dim("$")} hypen run android
     ${dim("$")} hypen run ios --studio
+    ${dim("$")} hypen run wasm
 `;
 
 /**
@@ -342,6 +348,7 @@ const COMMAND_HELP: Record<string, string> = {
   ${boldYellow("Output:")} ${dim("(--target wasm, component projects only)")}
     <outDir>/wasm/: one <Module>.wasm component per stateful module, the
     <Module>.hypen templates and an app.json manifest, runnable with
+    ${dim("hypen run wasm")} (fetches hypen-runtime) or
     ${dim("hypen-runtime --app <outDir>/wasm/app.json")}. The language is detected
     from the project: Cargo.toml (Rust, needs cargo + the wasm32-wasip2
     target), go.mod (Go, needs tinygo >= 0.39 + wit-bindgen-go), else
@@ -1774,7 +1781,118 @@ async function testMode(options: { port?: number; open?: boolean; studioPort?: n
 }
 
 /**
- * Handle run command: hypen run android|ios|desktop
+ * `hypen run wasm`: run the `--target wasm` build (built first when it is
+ * missing or older than its sources; `--app` names one directly) with the
+ * native hypen-runtime, resolved and fetched by src/runtime.ts. The runtime
+ * serves the app on 127.0.0.1:<port> in the foreground.
+ */
+async function runWasmApp(options: {
+  port?: number;
+  url?: string;
+  clean?: boolean;
+  runner?: string;
+  app?: string;
+  dataDir?: string;
+  cacheDir?: string;
+  outDir?: string;
+  build?: boolean;
+}) {
+  const runtime = await import("../src/runtime.js");
+  const { tildify } = await import("../src/run.js");
+  console.log(`\n  ${boldPink("Hypen Run")} ${dim("-")} ${yellow("WASM")} ${dim("(hypen-runtime)")}\n`);
+  if (options.url) {
+    console.error(`  Error: --url does not apply to ${dim("hypen run wasm")}: hypen-runtime is the server.\n`);
+    process.exit(1);
+  }
+  if (options.clean && runtime.cleanRuntimeCache()) {
+    console.log(`  ${dim("Removed the cached hypen-runtime downloads.")}`);
+  }
+
+  let app: string;
+  let port = options.port;
+  if (options.app) {
+    app = resolve(options.app);
+    if (!existsSync(app)) {
+      console.error(`  Error: --app ${options.app}: no such file.\n`);
+      process.exit(1);
+    }
+  } else {
+    const config = await loadConfig();
+    port ??= config.port;
+    if (isScriptEntry(config.entry)) {
+      console.error(
+        `  Error: \`hypen run wasm\` needs a component project (hypen.json "entry" naming a component); ` +
+          `"${config.entry}" is a script entry. Pass --app <app.json> to run a built app.\n`
+      );
+      process.exit(1);
+    }
+    const outDir = options.outDir || config.outDir || "dist";
+    app = resolve(outDir, "wasm", "app.json");
+    if (options.build === false) {
+      if (!existsSync(app)) {
+        console.error(
+          `  Error: --no-build, but there is no ${relative(process.cwd(), app)} yet. Drop --no-build to build it.\n`
+        );
+        process.exit(1);
+      }
+    } else {
+      // Everything a wasm build reads; the output and tool directories are
+      // skipped so a build never makes itself stale.
+      const sources = [
+        "hypen.json", "hypen.lock.json", "package.json", "Cargo.toml", "Cargo.lock", "go.mod", "go.sum",
+        config.components, "src",
+      ].map((p) => resolve(p));
+      const skip = new Set(["node_modules", ".git", "target", ".hypen", basename(resolve(outDir))]);
+      if (runtime.wasmBuildIsStale(app, sources, skip)) {
+        console.log(
+          `  ${dim(existsSync(app) ? "Sources changed since the last build; rebuilding" : "No wasm build yet; building")} ${dim("(hypen build --target wasm)")}`
+        );
+        await buildProject({ target: "wasm", outDir });
+      } else {
+        console.log(`  ${dim("Up to date:")} ${relative(process.cwd(), app)}`);
+      }
+    }
+  }
+
+  let resolved: { binary: string; source: string };
+  let cacheDir: string;
+  try {
+    resolved = await runtime.resolveRuntime({ runner: options.runner }, runtime.defaultRuntimeDeps(VERSION));
+    cacheDir = options.cacheDir
+      ? resolve(options.cacheDir)
+      : runtime.ensurePrivateDir(runtime.RUNTIME_COMPILE_CACHE);
+  } catch (err) {
+    if (err instanceof runtime.RuntimeSetupError) {
+      console.error(`\n${runtime.formatRuntimeSetupError(err)}\n`);
+      process.exit(1);
+    }
+    throw err;
+  }
+  const sourceLabel: Record<string, string> = {
+    flag: "--runner",
+    env: `$${runtime.RUNTIME_BIN_ENV}`,
+    path: "on PATH",
+    cache: "cached",
+    download: "downloaded, SHA-256 verified",
+  };
+  const actualPort = port || 3000;
+  console.log(`  ${pink("Runtime:")}  ${tildify(resolved.binary)} ${dim(`(${sourceLabel[resolved.source]})`)}`);
+  console.log(`  ${pink("App:")}      ${relative(process.cwd(), app) || app}`);
+  console.log(`  ${pink("Open:")}     ${yellow(`http://127.0.0.1:${actualPort}/`)} ${dim("(Ctrl+C to stop)")}\n`);
+  const code = await runtime.execRuntime(
+    resolved.binary,
+    runtime.runtimeArgs({
+      app,
+      port: actualPort,
+      dataDir: options.dataDir ? resolve(options.dataDir) : undefined,
+      cacheDir,
+    })
+  );
+  process.exit(code);
+}
+
+/**
+ * Handle run command: hypen run android|ios|desktop (wasm: runWasmApp)
  *
  * Starts the dev server, installs/launches the runner app on the device,
  * and keeps the server running until the user presses Ctrl+C.
@@ -1789,8 +1907,17 @@ async function handleRun(
     clean?: boolean;
     device?: string;
     runner?: string;
+    app?: string;
+    dataDir?: string;
+    cacheDir?: string;
+    outDir?: string;
+    build?: boolean;
   }
 ) {
+  if (platform === "wasm") {
+    await runWasmApp(options);
+    return;
+  }
   const runOpts = { device: options.device, runner: options.runner };
   const { runAndroid, runIOS, runDesktop, cleanRunners, RUN_HELP } = await import("../src/run.js");
   const config = await loadConfig();
@@ -2086,6 +2213,9 @@ try {
       clean: { type: "boolean" },
       device: { type: "string" },
       runner: { type: "string" },
+      app: { type: "string" },
+      "data-dir": { type: "string" },
+      "cache-dir": { type: "string" },
       a11y: { type: "boolean" },
       "studio-port": { type: "string" },
       format: { type: "string" },
@@ -2162,7 +2292,10 @@ const command = positionals[0];
 const TS_ONLY_COMMANDS = new Set(["dev", "build", "generate", "studio", "test", "run", "add", "remove", "modules"]);
 // `build --target wasm` is the exception: it compiles Go (and Rust) modules
 // itself and never writes a package.json into the project.
-const isWasmBuild = command === "build" && values.target?.toLowerCase() === "wasm";
+// So is `run wasm`, which runs that build.
+const isWasmBuild =
+  (command === "build" && values.target?.toLowerCase() === "wasm") ||
+  (command === "run" && positionals[1] === "wasm");
 if (
   command &&
   TS_ONLY_COMMANDS.has(command) &&
@@ -2318,6 +2451,12 @@ switch (command) {
       clean: values.clean,
       device: values.device,
       runner: values.runner,
+      app: values.app,
+      dataDir: values["data-dir"],
+      cacheDir: values["cache-dir"],
+      outDir: values.outDir,
+      // `--no-build` (peeled off before parseArgs, like pack's).
+      build: (values as Record<string, unknown>).build !== false,
     });
     break;
 

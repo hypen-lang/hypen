@@ -5,6 +5,7 @@
  * `hypen run ios`     - installs and launches the Hypen Runner app on iOS Simulator via xcrun
  * `hypen run desktop` - downloads and launches the Hypen Browser on this machine
  *                       (macOS arm64/x86_64, Windows x64, Linux x64)
+ * `hypen run wasm`    - see runtime.ts (reuses this file's download helpers)
  */
 
 import {
@@ -29,7 +30,7 @@ import { pink, yellow, dim, boldPink, boldYellow } from "./colors.js";
 const isBun = typeof globalThis.Bun !== "undefined";
 
 /** Where we cache downloaded runner binaries */
-const RUNNERS_DIR = join(homedir(), ".hypen", "runners");
+export const RUNNERS_DIR = join(homedir(), ".hypen", "runners");
 
 /** Download URLs for runner apps */
 export const RUNNER_URLS = {
@@ -455,7 +456,7 @@ export async function ensureIOSRunner(): Promise<boolean> {
 }
 
 /** `~/.hypen/...` for display, so the hint is copy-pasteable on every OS. */
-function tildify(p: string): string {
+export function tildify(p: string): string {
   const home = homedir();
   return p.startsWith(home) ? `~${p.slice(home.length)}` : p;
 }
@@ -1336,6 +1337,7 @@ export const RUN_HELP = `
     ${pink("android")}               Install and launch on Android device/emulator (via adb)
     ${pink("ios")}                   Install and launch on iOS Simulator (via xcrun simctl)
     ${pink("desktop")}               Launch the Hypen Browser on this machine (macOS/Windows/Linux)
+    ${pink("wasm")}                  Run the ${dim("hypen build --target wasm")} app with hypen-runtime
 
   ${boldYellow("Options:")}
     --port, -p <port>     Dev server port (default: 3000)
@@ -1348,6 +1350,18 @@ export const RUN_HELP = `
                           iOS: simulator name or UDID (default: $${IOS_SIMULATOR_ENV})
     --runner <path>       Desktop: use this hypen-browser binary
                           (default: $${DESKTOP_RUNNER_ENV}, else ~/.hypen/runners/)
+                          Wasm: use this hypen-runtime binary (see below)
+
+  ${boldYellow("Options (wasm):")}
+    --port, -p <port>     Port hypen-runtime serves on, 127.0.0.1 only
+                          (default: hypen.json "port", else 3000)
+    --app <app.json>      Run this app manifest instead of building the project
+    --no-build            Run the existing <outDir>/wasm build as is
+    --outDir, -o <dir>    Where the wasm build is (default: hypen.json "outDir", else dist)
+    --data-dir <dir>      Persist module local/app storage under <dir>
+    --cache-dir <dir>     Compiled-module cache (default: ~/.hypen/runtime-cache,
+                          created private; its contents are executed, keep it yours)
+    --clean               Delete the downloaded hypen-runtime and fetch it again
 
   This command starts a hypen dev server, downloads and installs the runner app
   (cached in ~/.hypen/runners/), and launches it on your device. Use --url to
@@ -1367,6 +1381,16 @@ export const RUN_HELP = `
   runner can be downloaded, build it with ${dim("cargo build --release -p hypen-browser")}
   and copy it to ~/.hypen/runners/hypen-browser, or pass --runner.
 
+  Wasm builds the app first when ${dim("<outDir>/wasm/app.json")} is missing or older
+  than its sources, then runs hypen-runtime from: --runner, else
+  $HYPEN_RUNTIME_BIN, else a hypen-runtime on PATH whose --version is this
+  CLI's version, else the prebuilt one for this CLI's version, downloaded
+  from the GitHub release on first use, checked against its SHA256SUMS and
+  cached in ~/.hypen/runners/hypen-runtime/. Prebuilt: Linux x86_64/aarch64
+  (glibc), macOS arm64/x86_64, Windows x86_64. Elsewhere build it with
+  ${dim("cargo build --release --locked -p hypen-engine --features runtime-bin --bin hypen-runtime")}
+  and pass --runner.
+
   ${boldYellow("Examples:")}
     ${dim("$")} hypen run android
     ${dim("$")} hypen run ios
@@ -1377,4 +1401,6 @@ export const RUN_HELP = `
     ${dim("$")} hypen run android --device emulator-5554
     ${dim("$")} hypen run ios --device "iPhone 16 Pro"
     ${dim("$")} hypen run desktop --runner ./target/release/hypen-browser
+    ${dim("$")} hypen run wasm
+    ${dim("$")} hypen run wasm --app dist/wasm/app.json --port 8080 --data-dir .data
 `;
