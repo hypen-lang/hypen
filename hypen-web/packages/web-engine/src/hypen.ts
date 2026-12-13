@@ -697,10 +697,21 @@ export async function renderWithComponents(
   for (const [name, { module, template }] of Object.entries(components)) {
     let processedTemplate = template;
 
-    // If template starts with "module ComponentName {", extract just the children
-    const moduleMatch = template.match(/^\s*module\s+\w+\s*\{([\s\S]*)\}\s*$/);
-    if (moduleMatch && moduleMatch[1]) {
-      processedTemplate = moduleMatch[1].trim();
+    // A `module Name { ... }` declaration scopes the template to the module
+    // of that name. It is kept when the definition carries that name
+    // (`app.module("Name")`): the module then has its own state scope, also
+    // when it is nested in another module's template (App -> Wrap -> Inner).
+    // An unnamed definition (`app.defineState(...)`) registers in the shared
+    // primary slot, where a scoped template would find nothing — for those
+    // the declaration is dropped and only its children are rendered.
+    const moduleMatch = template.match(/^\s*module\s+(\w+)\s*\{([\s\S]*)\}\s*$/);
+    const definitionName = (module as { name?: unknown } | null | undefined)?.name;
+    const scoped =
+      moduleMatch !== null &&
+      typeof definitionName === "string" &&
+      definitionName.toLowerCase() === moduleMatch[1]!.toLowerCase();
+    if (moduleMatch && moduleMatch[2] && !scoped) {
+      processedTemplate = moduleMatch[2].trim();
     }
 
     hypen.registerComponent(name, module, processedTemplate);
