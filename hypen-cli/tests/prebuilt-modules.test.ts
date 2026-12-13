@@ -305,7 +305,7 @@ describe.skipIf(skip)("other build targets", () => {
       dir
     );
     expect(copyPrebuiltModules(elsewhere, dir, join(dir, "dist")).outside).toEqual([
-      { name: "Tally", files: [fixture("counter_module.wasm")] },
+      { name: "Tally", label: "Tally", files: [fixture("counter_module.wasm")] },
     ]);
   });
 });
