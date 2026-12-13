@@ -12,6 +12,7 @@ rebuild it.
 | `seeded_module.wasm` | `src/seeded-module` (Rust, `/wit` `module`) | `test_hypen_runtime.rs` |
 | `effects_module.wasm` | `src/effects-module` (Rust, `/wit` `module`) | `test_hypen_runtime.rs` |
 | `limits_module.wasm` | `src/limits-module` (Rust, `/wit` `module`) | `test_module_host.rs` |
+| `sandbox_module.wasm` | `src/sandbox-module` (Rust, `/wit` `module`; probes env, args, filesystem, stdin and `wasi:sockets` through `std`) | `test_module_host.rs` |
 | `mirror_module.wasm` | `src/xmod-module` (Rust, `/wit` `module-x`) | `test_module_host.rs`, `app_acl/` |
 | `fetcher_module.wasm` | `src/fetcher-module` (Rust, `/wit` `module-x` + `wasi:http` via `waki`) | `test_module_host.rs`, `test_uniffi_host.rs`, `test_hypen_runtime.rs` |
 | `deferred_http_module.wasm` | `src/deferred-http-module` (Rust, `/wit` `module-x` + `hypen:http/deferred`) | `test_module_host_http.rs`, `test_hypen_runtime_http.rs` (which copies it into a temp app dir for its `--app` case) |
@@ -72,6 +73,7 @@ git add -f hypen-engine-rs/tests/fixtures/<fixture>.wasm
 | `src/seeded-module` | `hypen_seeded_module.wasm` | `seeded_module.wasm` |
 | `src/effects-module` | `hypen_effects_module.wasm` | `effects_module.wasm` |
 | `src/limits-module` | `hypen_limits_module.wasm` | `limits_module.wasm` |
+| `src/sandbox-module` | `hypen_sandbox_module.wasm` | `sandbox_module.wasm` |
 | `src/xmod-module` | `hypen_xmod_module.wasm` | `mirror_module.wasm` |
 | `src/fetcher-module` | `hypen_fetcher_module.wasm` | `fetcher_module.wasm` |
 | `src/deferred-http-module` | `hypen_deferred_http_module.wasm` | `deferred_http_module.wasm` |

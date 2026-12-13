@@ -21,6 +21,7 @@ use indexmap::indexmap;
 const COUNTER: &[u8] = include_bytes!("fixtures/counter_module.wasm");
 const LIMITS: &[u8] = include_bytes!("fixtures/limits_module.wasm");
 const MIRROR: &[u8] = include_bytes!("fixtures/mirror_module.wasm");
+const SANDBOX: &[u8] = include_bytes!("fixtures/sandbox_module.wasm");
 
 fn count(state: &[u8]) -> i64 {
     let v: serde_json::Value = serde_json::from_slice(state).unwrap();
@@ -2279,5 +2280,57 @@ fn startup_timing() {
                 ms(register), ms(register_again), ms(instantiate), ms(init), ms(dispatch)
             );
         }
+    }
+}
+
+/// The WASI base is linked for every module (language runtimes import it),
+/// over an EMPTY context: a guest gets none of the host process's
+/// environment, arguments, filesystem, standard input or sockets — whatever
+/// its manifest grants, since no manifest field grants any of those.
+/// `sandbox_module.wasm` asks for each through plain `std`.
+#[test]
+fn wasi_gives_a_module_no_ambient_authority() {
+    // There is something to leak: this process has an environment, a
+    // filesystem, and a socket the guest is told the address of.
+    assert!(std::env::vars_os().next().is_some());
+    assert!(std::fs::read_dir("/").is_ok());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+
+    let denied = ModuleManifest {
+        name: "sandbox".into(),
+        ..ModuleManifest::default()
+    };
+    for (label, manifest) in [("deny-all", denied), ("grant-all", ModuleManifest::all("sandbox"))]
+    {
+        let mut host = WasmtimeHost::new().unwrap();
+        host.register("sandbox", SANDBOX, manifest).unwrap();
+        let id = host.instantiate("sandbox").unwrap();
+        let state = host.init(id, b"{}").unwrap();
+        let out = host
+            .dispatch(
+                id,
+                &state,
+                HostAction::new("probe", address.clone().into_bytes()),
+                &[],
+            )
+            .unwrap();
+        let seen: serde_json::Value = serde_json::from_slice(&out.state.unwrap()).unwrap();
+
+        assert_eq!(seen["env"], serde_json::json!([]), "{label}: environment");
+        assert_eq!(seen["args"], serde_json::json!([]), "{label}: arguments");
+        assert_eq!(seen["dirs"], serde_json::json!([]), "{label}: filesystem");
+        assert_eq!(seen["stdin"], 0, "{label}: stdin");
+        for socket in ["connect", "resolve", "bind", "udp"] {
+            let outcome = seen[socket].as_str().unwrap();
+            assert_ne!(outcome, "ok", "{label}: wasi:sockets {socket}");
+            assert!(!outcome.is_empty(), "{label}: {socket}");
+        }
+        assert_eq!(
+            listener.accept().err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::WouldBlock),
+            "{label}: the guest reached a host socket"
+        );
     }
 }
