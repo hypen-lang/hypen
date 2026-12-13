@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { BuildError } from "../build-error.js";
+import { entryConsumesHosted, hostedInstructions } from "../hosted-manifest.js";
 import { bold, boldYellow, dim, pink, yellow } from "../colors.js";
 import { linkRequirements, readComponentImports } from "../wasm/component-imports.js";
 import { packageField, parseWasmConfig, type WasmConfig } from "../wasm/config.js";
@@ -681,6 +682,16 @@ async function review(options: AddOptions, project: AppProject, from: string, ma
   }
   if (result.exports.length > 0) {
     say(`  ${dim("Use it:")}   ${result.exports.map((name) => yellow(`${name} {}`)).join(", ")} ${dim("in a template")}`);
+  }
+  if (project.scriptEntry) {
+    // The server script builds the RemoteServer: hypen.json alone loads nothing there.
+    const lines = hostedInstructions({
+      entry: project.entry,
+      consumes: entryConsumesHosted(resolve(project.dir, project.entry)),
+      what: from,
+    });
+    say("");
+    for (const line of lines) say(`  ${lines.length === 1 ? dim(line) : line}`);
   }
   say("");
   return result;

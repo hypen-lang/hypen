@@ -13,7 +13,7 @@
  */
 
 import { parseArgs } from "util";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "fs";
 import { join, resolve, dirname, basename } from "path";
 import { execSync } from "child_process";
 import { tmpdir, constants as osConstants } from "os";
@@ -781,27 +781,135 @@ async function runServerEntry(config: Config, options: { port?: number }) {
   }
 
   const port = options.port || config.port || 3000;
+  const projectDir = process.cwd();
+  const hostedLib = await import("../src/hosted-manifest.js");
+  const { BuildError, formatBuildError } = await import("../src/build-error.js");
+
+  /**
+   * Resolve hypen.json's hosted declarations and write the manifest the
+   * script reads. `null`: hypen.json declares none.
+   * @throws {BuildError}
+   */
+  const prepareHosted = async (wasm: unknown): Promise<{ file: string; text: string; lines: string[] } | null> => {
+    const resolved = await hostedLib.resolveHostedManifest(projectDir, wasm, { log: (line) => console.log(`  ${dim("│")}${line}`) });
+    if (resolved === null) return null;
+    for (const line of hostedLib.formatFailedSources(resolved.failed)) console.error(`  ${yellow(line)}`);
+    for (const note of resolved.notes) console.log(`  ${yellow("Note:")} ${note}`);
+    const file = hostedLib.writeHostedManifest(projectDir, resolved.manifest);
+    return {
+      file,
+      text: JSON.stringify(resolved.manifest),
+      lines: hostedLib.hostedInstructions({
+        entry: config.entry,
+        consumes: hostedLib.entryConsumesHosted(entryPath),
+        what: hostedLib.describeHosted(resolved.manifest),
+      }),
+    };
+  };
+
+  let hosted: Awaited<ReturnType<typeof prepareHosted>>;
+  try {
+    hosted = await prepareHosted(config.wasm);
+  } catch (err) {
+    if (!(err instanceof BuildError)) throw err;
+    console.error(`\n${formatBuildError(err).replace("Build failed:", "Error:")}\n`);
+    process.exit(1);
+  }
+
   console.log(`\n  ${boldPink("Hypen Dev Server")} ${dim("(server-based)")}\n`);
   console.log(`  ${dim("Entry:")}  ${yellow(config.entry)}`);
   console.log(`  ${dim("Local:")}  ${yellow(`http://localhost:${port}`)}`);
-  console.log(`  ${dim("Remote:")} ${yellow(`ws://localhost:${port}`)}\n`);
+  console.log(`  ${dim("Remote:")} ${yellow(`ws://localhost:${port}`)}`);
+  if (hosted !== null) {
+    const [first, ...rest] = hosted.lines;
+    if (rest.length === 0) {
+      console.log(`  ${dim(first ?? "")}`);
+    } else {
+      console.log(`\n  ${boldYellow("Hosted modules are not loaded yet:")} ${first}`);
+      for (const line of rest) console.log(`  ${line}`);
+    }
+  }
+  console.log("");
 
-  const proc = Bun.spawn({
-    cmd: ["bun", "--hot", entryPath],
-    env: { ...process.env, PORT: String(port) },
-    stdout: "inherit",
-    stderr: "inherit",
-    stdin: "inherit",
-  });
+  const spawnEntry = () =>
+    Bun.spawn({
+      cmd: ["bun", "--hot", entryPath],
+      env: {
+        ...process.env,
+        PORT: String(port),
+        ...(hosted !== null ? { [hostedLib.HOSTED_MANIFEST_ENV]: hosted.file } : {}),
+      },
+      stdout: "inherit",
+      stderr: "inherit",
+      stdin: "inherit",
+    });
+  let proc = spawnEntry();
+  let restarting = false;
+  let stopped = false;
 
   const stop = () => {
+    stopped = true;
     try { proc.kill(); } catch { /* already dead */ }
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
 
-  const code = await proc.exited;
-  process.exit(code ?? 0);
+  // hypen.json's hosted declarations changed (`hypen add` / `hypen remove`
+  // in another terminal, or an edit): resolve them again and, only when
+  // that succeeds, restart the script with the new manifest. A change that
+  // does not resolve leaves the running server exactly as it was.
+  const configFile = resolve("hypen.json");
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let applying: Promise<void> = Promise.resolve();
+  const apply = async () => {
+    let wasm: unknown;
+    try {
+      wasm = (JSON.parse(readFileSync(configFile, "utf-8")) as { wasm?: unknown } | null)?.wasm;
+    } catch {
+      return; // mid-write, or a syntax error the next save fixes
+    }
+    let next: Awaited<ReturnType<typeof prepareHosted>>;
+    try {
+      next = await prepareHosted(wasm);
+    } catch (err) {
+      console.error(`\n  ${yellow("hypen.json changed, but was not applied — the server keeps running with the previous hosted modules:")}`);
+      if (err instanceof BuildError) console.error(formatBuildError(err).replace("Build failed:", "Error:"));
+      else console.error(`  ${err instanceof Error ? err.message : String(err)}`);
+      console.error("");
+      return;
+    }
+    if ((next?.text ?? "") === (hosted?.text ?? "") || stopped) return;
+    hosted = next;
+    console.log(`  ${yellow("Restarting")} ${config.entry} ${dim("(hosted modules in hypen.json changed)")}`);
+    restarting = true;
+    const old = proc;
+    try { old.kill(); } catch { /* already dead */ }
+    await old.exited;
+    if (stopped) return;
+    proc = spawnEntry();
+    restarting = false;
+  };
+  const watcher = watch(dirname(configFile), (_event, filename) => {
+    if (filename !== null && String(filename) !== "hypen.json") return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      applying = applying.then(apply).catch((err) => console.error(`  ${err instanceof Error ? err.message : String(err)}`));
+    }, 200);
+  });
+  watcher.on("error", () => {});
+
+  for (;;) {
+    const current = proc;
+    const code = await current.exited;
+    // A restart replaces `proc`; wait for the replacement instead of exiting.
+    if (restarting || proc !== current) {
+      while (restarting) await new Promise((r) => setTimeout(r, 20));
+      continue;
+    }
+    watcher.close();
+    process.exit(code ?? 0);
+  }
 }
 
 /**
