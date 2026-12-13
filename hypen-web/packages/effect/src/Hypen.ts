@@ -365,6 +365,16 @@ function define(
     return decode;
   };
 
+  const encoders = new Map<string, (input: unknown) => unknown>();
+  const encoderOf = (tag: string) => {
+    let encode = encoders.get(tag);
+    if (!encode) {
+      encode = Schema.encodeSync(Schema.toCodecJson(cases[tag] as unknown as Schema.Codec<unknown, unknown>));
+      encoders.set(tag, encode);
+    }
+    return encode;
+  };
+
   const encodeArg = (tag: string, field: string, value: unknown): unknown => {
     const fields = cases[tag]?.fields ?? {};
     const schema = fields[field];
@@ -416,8 +426,18 @@ function define(
   const slug = (commandName: string) => commandName.replace(/[^\w$]/g, "_");
   const track = (command: AnyCommand): string => {
     const commandName = nameOf(command);
+    claim(slug(commandName), commandName);
     tracked.set(slug(commandName), { name: commandName });
     return slug(commandName);
+  };
+  // Two Commands whose names differ only in punctuation would share a flag.
+  const claimed = new Map<string, string>();
+  const claim = (key: string, owner: string) => {
+    const other = claimed.get(key);
+    if (other !== undefined && other !== owner) {
+      fail(`isRunning: "${owner}" and "${other}" would both be state.__running.${key}. Rename one of the Commands.`);
+    }
+    claimed.set(key, owner);
   };
   /** A flag for one group. Returns the reference the template reads. */
   const trackGroup = (command: AnyCommand, group: Record<string, unknown>): Ref<boolean> => {
@@ -432,6 +452,7 @@ function define(
     }
     const fields: Record<string, GroupField> = {};
     let list: ReadonlyArray<string> | undefined;
+    let rowName = "";
     for (const [field, value] of Object.entries(group)) {
       const ref = refData(value);
       if (!ref) fields[field] = { value };
@@ -446,15 +467,17 @@ function define(
           fail(`isRunning(${commandName}, …) reads rows of two different lists.`);
         }
         list = ref.list!;
+        rowName = ref.root;
         fields[field] = { item: ref.path };
       }
     }
     // One flag per distinct question, however often the view asks it.
-    const signature = JSON.stringify([commandName, list, fields]);
+    const signature = JSON.stringify([commandName, list, rowName, fields]);
     let key = signatures.get(signature);
     if (key === undefined) {
       key = `${slug(commandName)}_${signatures.size + 1}`;
       signatures.set(signature, key);
+      claim(key, signature);
     }
     const flag: Flag = { name: commandName, command, fields };
     if (!list) {
@@ -464,10 +487,11 @@ function define(
     const at = list.join(".");
     if (!rowFlags.has(at)) rowFlags.set(at, { path: list, flags: new Map() });
     rowFlags.get(at)!.flags.set(key, flag);
-    return makeRefs<boolean>("item", [RUNNING, key], list);
+    return makeRefs<boolean>(rowName, [RUNNING, key], list);
   };
   for (const command of options.running ?? []) track(command);
   let template: string | undefined;
+  let loops = 0;
   if (typeof options.view === "function") {
     const h = makeTag(encodeArg);
     const built = options.view({
@@ -478,10 +502,15 @@ function define(
         group === undefined
           ? makeRefs<boolean>("state", [RUNNING, track(command)])
           : trackGroup(command, group)) as ViewArgs<any, any>["isRunning"],
-      forEach: (items, key, row) =>
-        h`ForEach(items: ${items}${key !== null && h`, key: ${key}`}) {
-${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.path : undefined))}
-}`,
+      forEach: (items, key, row) => {
+        // Each loop names its row, so a loop inside a loop can still read
+        // the outer row: with the default `item` both would mean the same.
+        const as = `row${++loops}`;
+        const list = refData(items)?.root === "state" ? refData(items)!.path : undefined;
+        return h`ForEach(items: ${items}, as: ${as}${key !== null && h`, key: ${key}`}) {
+${row(makeRefs(as, [], list))}
+}`;
+      },
     });
     template = (isTemplate(built) ? built.source : String(built)).trim();
   } else if (typeof options.view === "string") {
@@ -533,6 +562,10 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
     ready: Promise<void> = Promise.resolve();
     crashed: HypenEffectError | undefined;
     private scope: Scope.Closeable | undefined;
+    private abort: AbortController | undefined;
+    /** Saved state that arrived before the first mount began. */
+    private pending: Record<string, unknown> | undefined;
+    private started = false;
     private last: Record<string, unknown> | undefined;
     /** Which tracked Commands are running, as the last view saw them. */
     private running: Record<string, boolean> = {};
@@ -555,6 +588,32 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
         typeof options.props === "function"
           ? (options.props as (context: GlobalContext) => unknown)(context)
           : (options.props ?? {});
+    }
+
+    /** The first mount: from saved state if any is there, else from `init`. */
+    start(): Promise<void> {
+      this.started = true;
+      if (this.closed) return Promise.resolve();
+      const state = this.state;
+      const pending = this.pending;
+      this.pending = undefined;
+      // A StateStore loads its snapshot into state before onCreated runs,
+      // and a hibernated session's comes through `initialState`. Either way
+      // a Model field that is no longer the `null` placeholder was saved.
+      const saved =
+        pending || modelKeys.some((key) => state[key] != null)
+          ? this.decodeSaved({ ...state, ...pending }, `${name} starts fresh`, true)
+          : undefined;
+      return this.mount(saved);
+    }
+
+    /** Sends now, or once the mount in progress (a restore) is done. */
+    sendWhenMounted(message: unknown): void {
+      if (this.root || this.crashed) return this.send(message);
+      this.ready = this.ready
+        .catch(() => {})
+        .then(() => this.send(message))
+        .catch((error) => this.report(asReportable(error)));
     }
 
     /** Mounts the logic: from `init`, or from `restored` when given. */
@@ -623,7 +682,13 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
         }).pipe(Effect.provideService(Scope.Scope, scope), Effect.provide(services));
       });
 
-      return Effect.runPromiseExit(program as Effect.Effect<Renderer.Root<any, any, any>, unknown>).then(
+      // Aborted when this mount is closed, so a Layer that never finishes
+      // building does not outlive the instance.
+      const abort = new AbortController();
+      this.abort = abort;
+      return Effect.runPromiseExit(program as Effect.Effect<Renderer.Root<any, any, any>, unknown>, {
+        signal: abort.signal,
+      }).then(
         (exit) => {
           if (!current() || this.closed) {
             Effect.runFork(Scope.close(scope, Exit.void));
@@ -664,11 +729,21 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
                 cause: error,
               })
         );
+      // Before the first mount has begun (a session resumed in memory hands
+      // its state over right after creating the instance): start from it,
+      // rather than mount from `init` and then again.
+      if (!this.started) {
+        this.pending = { ...this.pending, ...patch };
+        return;
+      }
       // Still mounting (the first time, or from an earlier restore): this
-      // one applies to whatever that mount produces.
+      // one applies to whatever that mount produces. Whoever waits on
+      // `ready` waits for the new mount too.
       if (!this.root && !this.crashed) {
         this.ready = this.ready.catch(() => {}).then(() => {
-          if (this.root || this.crashed) this.restore(patch);
+          if (!this.root && !this.crashed) return;
+          this.restore(patch);
+          return this.ready;
         });
         return;
       }
@@ -682,7 +757,7 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
         }
       }
       // A patch that doesn't decode leaves the running component alone.
-      const restored = this.decodeSaved({ ...base, ...patch }, "is ignored");
+      const restored = this.decodeSaved({ ...base, ...patch }, "is ignored", false);
       if (restored === undefined) return;
       // Unmounted from this moment, so an action that arrives while the new
       // mount builds waits for it instead of reaching the old Model.
@@ -696,12 +771,34 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
      * cannot be used. That is reported, never thrown: a stale snapshot must
      * not keep the app from starting.
      */
-    decodeSaved(saved: Record<string, unknown>, otherwise: string): Record<string, unknown> | undefined {
-      const keep = logic.definition.restore as false | ((model: unknown, props: unknown) => unknown) | undefined;
+    decodeSaved(
+      saved: Record<string, unknown>,
+      otherwise: string,
+      /**
+       * Whether this is state coming back from storage, where the
+       * component's own `restore` option applies, or a live update, which
+       * is taken as given.
+       */
+      loading: boolean
+    ): Record<string, unknown> | undefined {
+      const keep = loading
+        ? (logic.definition.restore as false | ((model: unknown, props: unknown) => unknown) | undefined)
+        : undefined;
       // The component opted out of restoring, as it would for history.
       if (keep === false) return undefined;
       try {
-        const model = decodeModel(saved) as Record<string, unknown>;
+        let model: Record<string, unknown>;
+        try {
+          model = decodeModel(saved) as Record<string, unknown>;
+        } catch (cause) {
+          // A field still holding the `null` placeholder was not in the
+          // snapshot: an optional field the saved Model did not have.
+          const present = Object.fromEntries(
+            Object.entries(saved).filter(([key, value]) => !(value === null && modelKeys.includes(key)))
+          );
+          if (!loading || Object.keys(present).length === Object.keys(saved).length) throw cause;
+          model = decodeModel(present) as Record<string, unknown>;
+        }
         return (keep ? keep(model, this.props) : model) as Record<string, unknown>;
       } catch (cause) {
         this.report(
@@ -794,9 +891,10 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
       for (const key of Object.keys(encoded)) {
         if (!last || stale.has(key) || !Object.is(model[key], last[key])) state[key] = encoded[key];
       }
-      if (last) {
-        for (const key of Object.keys(last)) if (!(key in encoded)) delete state[key];
-      }
+      // A Model field the encoding leaves out (an optional one that is
+      // absent) must be absent from state too, not left as its placeholder
+      // or as what an earlier Model had there.
+      for (const key of modelKeys) if (!(key in encoded) && key in state) delete state[key];
       this.lastRows = rowsNow;
       this.last = model;
     }
@@ -826,6 +924,8 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
       const scope = this.scope;
       this.scope = undefined;
       this.root = undefined;
+      this.abort?.abort();
+      this.abort = undefined;
       if (scope) Effect.runFork(Scope.close(scope, Exit.void));
     }
 
@@ -877,14 +977,51 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
     }
   };
 
+  /**
+   * A Message a `bind`, `sort` or `pin` entry built. Its input came from a
+   * client, and a TaggedEnum constructor checks nothing, so it gets the
+   * check an action's payload gets: it must be a valid Message.
+   */
+  const checked = (message: unknown, from: string): unknown => {
+    const tag = isRecord(message) && typeof message._tag === "string" ? message._tag : undefined;
+    try {
+      if (tag === undefined || !tags.includes(tag)) throw new Error("it has no _tag of this component's Messages");
+      encoderOf(tag)(message);
+      return message;
+    } catch (cause) {
+      throw new HypenEffectError(
+        "EFFECT_PAYLOAD",
+        `${name}: ${from} produced something that is not a valid Message: ${
+          cause instanceof Error ? cause.message : String(cause)
+        }\n  produced: ${preview(message)}`,
+        { context: { component: name }, cause }
+      );
+    }
+  };
+
+  /** A drop's indexes come from the client: whole and not negative, or nothing happens. */
+  const index = (value: unknown, what: string): number => {
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+    throw new HypenEffectError("EFFECT_PAYLOAD", `${name}: a drop arrived with ${what} = ${preview(value)}, which is not a list index.`, {
+      context: { component: name },
+    });
+  };
+
   /** The Message a drop on a bound list stands for. */
   const dndMessage = (write: DndWrite): unknown => {
     const lookup = <M>(table: { readonly [path: string]: M } | undefined, path: string): M | undefined =>
       table?.[path] ?? table?.[path.replace(/(^|\.)\d+(?=\.|$)/g, "$1*")];
     if (write.kind === "reorder") {
       const toMessage = lookup(options.sort, write.fromPath);
-      if (toMessage) {
-        return toMessage({ from: write.from, to: write.to, fromPath: write.fromPath, toPath: write.toPath });
+      // Both ends must be lists this module sorts: the destination is the
+      // client's word too.
+      if (toMessage && lookup(options.sort, write.toPath)) {
+        return toMessage({
+          from: index(write.from, "from"),
+          to: index(write.to, "to"),
+          fromPath: write.fromPath,
+          toPath: write.toPath,
+        });
       }
       throw new HypenEffectError(
         "EFFECT_BIND",
@@ -896,7 +1033,13 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
     const list = write.path.slice(0, at);
     const toMessage = lookup(options.pin, list);
     if (toMessage) {
-      return toMessage({ index: Number(write.path.slice(at + 1)), x: write.x, y: write.y, path: write.path });
+      const row = write.path.slice(at + 1);
+      return toMessage({
+        index: index(/^\d+$/.test(row) ? Number(row) : row, "index"),
+        x: write.x,
+        y: write.y,
+        path: write.path,
+      });
     }
     throw new HypenEffectError(
       "EFFECT_BIND",
@@ -942,10 +1085,10 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
         // A StateStore loads its snapshot into state before onCreated runs.
         // So does a resumed session, through `initialState`. Either way a
         // Model field that is no longer the `null` placeholder was saved.
-        const saved = modelKeys.some((key) => state[key] != null)
-          ? bridge.decodeSaved({ ...state }, `${name} starts fresh`)
-          : undefined;
-        bridge.ready = bridge.mount(saved);
+        // The mount begins a microtask later: a session resumed in memory
+        // hands its state to `updateState` right after creating the
+        // instance, and that must be the Model `init`'s Commands see.
+        bridge.ready = Promise.resolve().then(() => bridge.start());
         return bridge.ready;
       },
       onActivated: (state, context) => {
@@ -988,7 +1131,7 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
         if (!modelKeys.includes(path.split(".")[0]!)) return;
         const bridge = bridgeOf(state);
         bridge.context = context;
-        bridge.send(dndMessage(write));
+        bridge.sendWhenMounted(checked(dndMessage(write), "sort/pin"));
         return true;
       },
       onBind: ({ path, value, state, context }: BindContext<Record<string, unknown>>) => {
@@ -1002,7 +1145,7 @@ ${row(makeRefs("item", [], refData(items)?.root === "state" ? refData(items)!.pa
         }
         const bridge = bridgeOf(state);
         bridge.context = context;
-        bridge.send(toMessage(value));
+        bridge.sendWhenMounted(checked(toMessage(value), `bind.${path}`));
         return true;
       },
     },
@@ -1125,6 +1268,12 @@ function hosted<L extends Component.Members<string, any, any, any, any, any, nev
       return Reflect.get(target, prop, receiver);
     },
   });
+}
+
+function asReportable(error: unknown): HypenEffectError {
+  return error instanceof HypenEffectError
+    ? error
+    : new HypenEffectError("EFFECT_CRASH", error instanceof Error ? error.message : String(error), { cause: error });
 }
 
 function preview(value: unknown): string {

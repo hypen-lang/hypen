@@ -87,7 +87,9 @@ depends on it.
   `props` when the component has required ones.
 
 The `h` tag also removes a choice you could get wrong: it writes
-`@{state.x}` inside a string literal and `@state.x` outside one.
+`@{state.x}` inside a string literal and `@state.x` outside one. And
+`forEach` names each loop's row (`as: "row1"`, …), so a loop inside a loop
+can read the outer row.
 
 **When the module is defined** (at import, before anything renders), for
 templates that are plain strings or `.hypen` files — all problems at once,
@@ -188,14 +190,25 @@ view: ({ h, state, actions, forEach, isRunning }) => h`
 ```
 
 Hypen templates have no dynamic lookup, so a row's flag is projected onto
-the row itself, as `item.__running.<flag>`; the Model does not contain it.
+the row itself, as `<row>.__running.<flag>`; the Model does not contain it.
 Group keys are the ones Effect UI derives for the runs themselves.
 
 ## Which Messages the UI can send
 
 Only the Messages the view dispatches become Hypen actions. A Message that
 only a Command produces (`SucceededSave`) is never registered, so a Remote UI
-client cannot forge it. When the host loads the template itself, pass
+client cannot dispatch it. An action named in a comment or in the middle of
+a text string is not exposed either; `Button("@actions.signIn")` is.
+
+Messages built by `bind`, `sort` and `pin` from client input are checked
+against the Message Schema like any payload, and a drop's indexes must be
+whole and non-negative.
+
+This is about actions. Hypen's protocol also has an `updateState` message
+(Studio's time travel) with which a connected client can replace a module's
+state, for any module. Here that replaces the Model, with any value the
+Model Schema accepts. If your clients are not trusted with that, gate it at
+the server, as you would for a plain module. When the host loads the template itself, pass
 `actions: ["…"]` instead of `view`.
 
 ## Reaching Hypen from a Command
@@ -235,16 +248,20 @@ Hypen.component(CartLogic).make({
 - **`init`'s Commands run again** on a restore, so data is fetched afresh;
   mark the ones already reflected in the Model with `Command.skipOnRestore`.
   Subscriptions restart from the restored Model.
-- **The component's own `restore`** option is honoured as in Effect UI:
-  `restore: (model) => …` shapes what comes back (clear `saving: true`, drop a
-  secret), and `restore: false` always starts from `init`.
+- **The component's own `restore`** option applies to state coming back
+  from storage: `restore: (model) => …` shapes it (clear `saving: true`),
+  and `restore: false` always starts from `init`. Unlike Effect UI's
+  history, it runs when loading, not when saving: what is stored is the
+  whole Model as state shows it, so it is not a way to keep a secret out of
+  storage.
 - **A snapshot that no longer decodes** (the Model's Schema changed) is
   reported as `EFFECT_RESTORE` and the component starts fresh. Give new
   fields a decoding default in the Schema to carry old snapshots over.
 - **State written from outside while the module is live** (a sibling's
   `context.getModule("cart").setState({ … })`, `restore()` in a handler) is
   merged over the current Model, decoded, and the component is mounted again
-  from it; in-flight Commands of the old mount are interrupted. Prefer
+  from it; in-flight Commands of the old mount are interrupted. The
+  `restore` option does not apply to these. Prefer
   sending a Message when you can.
 
 ## Testing

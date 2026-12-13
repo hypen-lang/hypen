@@ -1666,11 +1666,21 @@ export class HypenModuleInstance<T extends object = any> {
   updateState(patch: Partial<T>): void {
     const onStateUpdate = this.definition.handlers.onStateUpdate;
     if (onStateUpdate && !this.isDestroyed) {
-      const claimed = onStateUpdate({
-        patch,
-        state: this.state,
-        context: this.createGlobalContextAPI(),
-      });
+      let claimed: boolean | void;
+      try {
+        claimed = onStateUpdate({
+          patch,
+          state: this.state,
+          context: this.createGlobalContextAPI(),
+        });
+      } catch (e) {
+        // A handler that refuses the update by throwing must not take its
+        // caller down (a socket's message handler, a store load) and must
+        // not have the update applied anyway.
+        const error = e instanceof HypenError ? e : new ActionError("updateState", e);
+        void this.handleError(error, {});
+        return;
+      }
       if (claimed === true) return;
     }
     Object.assign(this.state, patch);

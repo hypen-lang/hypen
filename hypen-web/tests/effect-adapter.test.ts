@@ -122,9 +122,9 @@ describe("@hypen-space/effect", () => {
   test("the view is rendered with the right binding syntax in each position", () => {
     expect(Todo.template).toContain('Text("Draft: @{state.draft} (@{state.tasks})")');
     expect(Todo.template).toContain('Input(placeholder: "What\'s next?").value(@state.draft).onInput(@actions.ChangedDraft)');
-    expect(Todo.template).toContain('ForEach(items: @state.tasks, key: "id") {');
-    expect(Todo.template).toContain('Text("@{item.title}")');
-    expect(Todo.template).toContain(".onChange(@actions.ToggledTask, id: @item.id)");
+    expect(Todo.template).toContain('ForEach(items: @state.tasks, as: "row1", key: "id") {');
+    expect(Todo.template).toContain('Text("@{row1.title}")');
+    expect(Todo.template).toContain(".onChange(@actions.ToggledTask, id: @row1.id)");
   });
 
   test("only the Messages the view dispatches are exposed as actions", async () => {
@@ -788,8 +788,8 @@ describe("@hypen-space/effect", () => {
           'Text("any: @{state.__running.tasks_Delete} b: @{state.__running.tasks_Delete_1} selected: @{state.__running.tasks_Delete_2}")'
         );
         // The same question asked twice in a row is one flag on the row.
-        expect(module.template).toContain(".disabled(@item.__running.tasks_Delete_3)");
-        expect(module.template).toContain('Text("@{item.__running.tasks_Delete_3}")');
+        expect(module.template).toContain(".disabled(@row1.__running.tasks_Delete_3)");
+        expect(module.template).toContain('Text("@{row1.__running.tasks_Delete_3}")');
       });
 
       test("a row's flag follows its own group only", async () => {
@@ -854,6 +854,219 @@ describe("@hypen-space/effect", () => {
       expect(() =>
         Hypen.component(Jobs).make({ running: [Sync], view: `Text("@{state.__running.jobs_Sink}")` })
       ).toThrow(/no Command is tracked under "jobs_Sink".*Did you mean "jobs_Sync"/s);
+    });
+  });
+
+  describe("review regressions", () => {
+    const quiet = async <A,>(run: () => Promise<A>): Promise<A> => {
+      const original = console.error;
+      console.error = () => {};
+      try {
+        return await run();
+      } finally {
+        console.error = original;
+      }
+    };
+    const store = (data = new Map<string, any>()) => ({
+      data,
+      resolveKey: () => "k",
+      load: async (key: string) => data.get(key) ?? null,
+      save: async (key: string, state: any) => void data.set(key, JSON.parse(JSON.stringify(state))),
+      delete: async (key: string) => void data.delete(key),
+    });
+    const Msg = UiSchema.TaggedEnum({
+      Inc: {},
+      SetTitle: { value: Schema.String },
+      Moved: { from: Schema.Number, to: Schema.Number },
+    });
+    const define = (restore?: false | ((model: any) => any)) =>
+      Component.define({
+        name: "R",
+        model: Schema.Struct({
+          count: Schema.Number,
+          title: Schema.String,
+          list: Schema.Array(Schema.String),
+          note: Schema.optionalKey(Schema.String),
+          secret: Schema.optionalKey(Schema.String),
+        }),
+        message: Msg,
+        ...(restore !== undefined ? { restore } : {}),
+      }).logic({
+        init: () => ({ count: 0, title: "", list: ["a", "b"] }),
+        update: {
+          Inc: ($) => $.evolve({ count: (n) => n + 1 }),
+          SetTitle: ($, { value }) => $.evolve({ title: value }),
+          Moved: ($) => $.model,
+        },
+      });
+
+    test("an optional field the Model leaves out is absent from state, and survives a save and load", async () => {
+      const s = store();
+      const module = Hypen.component(define()).make({ store: s, actions: ["Inc"] });
+      const first = await mount(module);
+      expect("note" in first.state()).toBe(false);
+      await first.dispatch("Inc");
+      await first.dispatch("Inc");
+      await first.destroy();
+      expect(s.data.get("k")).toEqual({ count: 2, title: "", list: ["a", "b"] });
+      const second = await mount(module);
+      expect(second.errors).toEqual([]);
+      expect(second.state().count).toBe(2);
+    });
+
+    test("what `restore` drops is gone from state too", async () => {
+      const s = store(new Map([["k", { count: 3, title: "t", list: [], secret: "hunter2" }]]));
+      const app = await mount(
+        Hypen.component(
+          define((model) => {
+            const { secret: _, ...rest } = model;
+            return rest;
+          })
+        ).make({ store: s, actions: ["Inc"] })
+      );
+      expect(app.state()).toEqual({ count: 3, title: "t", list: [] });
+      await app.dispatch("Inc");
+      expect("secret" in app.state()).toBe(false);
+    });
+
+    test("a restore and an action that both arrive while a slow Layer builds are both applied", async () => {
+      const module = Hypen.component(define()).make({
+        layer: Layer.effectDiscard(Effect.sleep("15 millis")),
+        actions: ["Inc"],
+      });
+      const app = await mount(module);
+      // Remount (slow), then a second restore queued behind it, then a click.
+      app.instance.updateState({ count: 10 });
+      app.instance.updateState({ title: "x" });
+      await app.dispatch("Inc");
+      await tick(80);
+      expect(app.errors).toEqual([]);
+      expect(app.state()).toMatchObject({ count: 11, title: "x" });
+    });
+
+    test("a .bind that arrives while a restore mounts is sent once it has", async () => {
+      const module = Hypen.component(define()).make({
+        layer: Layer.effectDiscard(Effect.sleep("10 millis")),
+        bind: { title: (value) => Msg.SetTitle({ value: String(value) }) },
+        actions: [],
+      });
+      const app = await mount(module);
+      app.instance.updateState({ count: 5 });
+      await app.bind("title", "hello");
+      await tick(60);
+      expect(app.errors).toEqual([]);
+      expect(app.state()).toMatchObject({ count: 5, title: "hello" });
+    });
+
+    test("state handed over right after creation is the first mount, not a second one", async () => {
+      let inits = 0;
+      const M = UiSchema.TaggedEnum({ Counted: {} });
+      const Count = Command.make("Count", {}, () => Effect.sync(() => (inits++, M.Counted())));
+      const logic = Component.define({
+        name: "Once",
+        model: Schema.Struct({ count: Schema.Number }),
+        message: M,
+      }).logic({
+        init: ($) => $.set({ count: 0 }).run(Count.make()),
+        update: { Counted: ($) => $.model },
+      });
+      const { HypenModuleInstance: Instance } = await import("../packages/core/src/app");
+      const engine = { setModule() {}, registerModule() {}, updateStateSparse() {}, onAction() {} };
+      const instance = new Instance(engine as never, Hypen.component(logic).make({ actions: [] }));
+      instance.updateState({ count: 7 }); // what RemoteSession does on an in-memory resume
+      await instance.waitForReady();
+      await tick();
+      expect(inits).toBe(1);
+      expect(instance.getLiveState().count).toBe(7);
+    });
+
+    test("a Message a mapper builds from client input is checked like a payload", async () => {
+      const module = Hypen.component(define()).make({
+        bind: { title: (value) => Msg.SetTitle({ value: value as string }) },
+        sort: { list: ({ from, to }) => Msg.Moved({ from, to }) },
+        actions: [],
+      });
+      const app = await mount(module);
+      const error = await quiet(() => app.bind("title", 123).then(() => undefined, (e) => e));
+      expect(error.code).toBe("EFFECT_PAYLOAD");
+      expect(app.state().title).toBe("");
+      for (const payload of [
+        { path: "list", from: -1, to: 0 },
+        { path: "list", from: 0.5, to: 1 },
+        { fromPath: "list", from: 0, toPath: "count", to: 0 },
+      ]) {
+        const refused = await quiet(() => app.dispatch("__hypen_reorder", payload).then(() => undefined, (e) => e));
+        expect(refused?.code).toMatch(/EFFECT_(PAYLOAD|BIND)/);
+      }
+    });
+
+    test("a loop inside a loop reads each row by its own name, on the real engine", async () => {
+      const Nest = Component.define({
+        name: "Nest",
+        model: Schema.Struct({
+          columns: Schema.Array(
+            Schema.Struct({ title: Schema.String, cards: Schema.Array(Schema.Struct({ title: Schema.String })) })
+          ),
+        }),
+        message: UiSchema.TaggedEnum({ Noop: {} }),
+      }).logic({
+        init: () => ({ columns: [{ title: "Todo", cards: [{ title: "Buy milk" }] }] }),
+        update: { Noop: ($) => $.model },
+      });
+      const module = Hypen.component(Nest).make({
+        view: ({ h, state, forEach }) => h`
+          Column {
+            ${forEach(state.columns, "title", (column) => h`
+              Column {
+                ${forEach(column.cards, "title", (card) => h`Text("${column.title} / ${card.title}")`)}
+              }`)}
+          }`,
+      });
+      const engine = new Engine();
+      await engine.init();
+      const patches: Array<Patch> = [];
+      engine.setRenderCallback((p) => patches.push(...p));
+      const instance = new HypenModuleInstance(engine as never, module, null, undefined, undefined, { primary: true });
+      await instance.waitForReady();
+      engine.renderSource(module.template!);
+      await tick();
+      expect(JSON.stringify(patches)).toContain("Todo / Buy milk");
+      await instance.destroy();
+    });
+
+    test("comments and prose never expose an action or confuse the tag", () => {
+      const fromString = Hypen.component(define()).make({
+        view: `Column {
+          /* Button {}.onClick(@actions.SetTitle) /* nested */ still a comment */
+          Text("Press @actions.Moved to move")
+          Button("@actions.Inc") { Text("+") }
+        }`,
+      });
+      expect(fromString.actions).toEqual(["Inc"]);
+      const tagged = Hypen.component(define()).make({
+        view: ({ h, state, actions }) => h`
+          /* don't */ Text("n: ${state.count}").onClick(${actions.Inc}) // it's fine
+          Input().value(${state.title})`,
+      });
+      expect(tagged.template).toContain('Text("n: @{state.count}").onClick(@actions.Inc)');
+      expect(tagged.template).toContain("Input().value(@state.title)");
+    });
+
+    test("`restore: false` starts fresh from storage but still takes a live update", async () => {
+      const s = store(new Map([["k", { count: 3, title: "t", list: [] }]]));
+      const app = await mount(Hypen.component(define(false)).make({ store: s, actions: [] }));
+      expect(app.state().count).toBe(0);
+      app.instance.updateState({ count: 9 });
+      await tick();
+      expect(app.state().count).toBe(9);
+    });
+
+    test("two Commands that would share a running flag are refused", () => {
+      const A = Command.make("a/Save", {}, () => Effect.succeed(Msg.Inc()));
+      const B = Command.make("a_Save", {}, () => Effect.succeed(Msg.Inc()));
+      expect(() => Hypen.component(define()).make({ actions: [], running: [A, B] })).toThrow(
+        /would both be state.__running.a_Save/
+      );
     });
   });
 

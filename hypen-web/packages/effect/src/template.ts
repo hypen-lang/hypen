@@ -227,26 +227,63 @@ function describe(value: unknown): string {
   return String(value);
 }
 
+/** Where the lexer is: in code, in a string literal, or in a comment. */
+interface Lex {
+  /** The quote that opened the string literal we are in, if any. */
+  quote: string | null;
+  /** How many block comments deep; they nest. */
+  block: number;
+  /** In a line comment. */
+  line: boolean;
+}
+
+const start = (): Lex => ({ quote: null, block: 0, line: false });
+
 /**
- * Advances the lexer over a static chunk: are we inside a string literal at
- * its end, and with which quote? Line comments are skipped so an apostrophe
- * in one doesn't open a string.
+ * Advances the lexer over `text`, calling `emit` for each character with
+ * what it is. Comments (line, and nested block) and string literals are told
+ * apart, so an apostrophe in a comment doesn't open a string and a `//` in a
+ * string doesn't open a comment.
  */
-function scan(chunk: string, quote: string | null): string | null {
-  for (let i = 0; i < chunk.length; i++) {
-    const c = chunk[i]!;
-    if (quote !== null) {
-      if (c === "\\") i++;
-      else if (c === quote) quote = null;
+function lex(
+  text: string,
+  at: Lex,
+  emit?: (char: string, kind: "code" | "string" | "comment", index: number) => void
+): void {
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    const next = text[i + 1];
+    if (at.line) {
+      if (c === "\n") {
+        at.line = false;
+        emit?.(c, "code", i);
+      } else emit?.(c, "comment", i);
+    } else if (at.block > 0) {
+      if (c === "/" && next === "*") {
+        at.block++;
+        emit?.(c, "comment", i);
+        emit?.(next, "comment", ++i);
+      } else if (c === "*" && next === "/") {
+        at.block--;
+        emit?.(c, "comment", i);
+        emit?.(next, "comment", ++i);
+      } else emit?.(c, "comment", i);
+    } else if (at.quote !== null) {
+      emit?.(c, "string", i);
+      if (c === "\\" && next !== undefined) emit?.(next, "string", ++i);
+      else if (c === at.quote) at.quote = null;
     } else if (c === '"' || c === "'") {
-      quote = c;
-    } else if (c === "/" && chunk[i + 1] === "/") {
-      const end = chunk.indexOf("\n", i);
-      if (end === -1) break;
-      i = end;
-    }
+      at.quote = c;
+      emit?.(c, "string", i);
+    } else if (c === "/" && next === "/") {
+      at.line = true;
+      emit?.(c, "comment", i);
+    } else if (c === "/" && next === "*") {
+      at.block = 1;
+      emit?.(c, "comment", i);
+      emit?.(next, "comment", ++i);
+    } else emit?.(c, "code", i);
   }
-  return quote;
 }
 
 /** Text placed inside a string literal delimited by `quote`. */
@@ -274,12 +311,13 @@ export type Tag = (strings: TemplateStringsArray, ...values: ReadonlyArray<Inter
 export function makeTag(encode: EncodeArg): Tag {
   return (strings, ...values) => {
     let out = strings[0]!;
-    let quote = scan(out, null);
+    const at = start();
+    lex(out, at);
     for (let i = 0; i < values.length; i++) {
-      out += render(values[i], quote, encode);
+      out += render(values[i], at.quote, encode);
       const next = strings[i + 1]!;
       out += next;
-      quote = scan(next, quote);
+      lex(next, at);
     }
     return template(out);
   };
@@ -344,27 +382,34 @@ export interface TemplateFacts {
   readonly binds: ReadonlySet<string>;
 }
 
-function stripComments(source: string): string {
-  let out = "";
-  let quote: string | null = null;
-  for (let i = 0; i < source.length; i++) {
-    const c = source[i]!;
-    if (quote !== null) {
-      out += c;
-      if (c === "\\" && i + 1 < source.length) out += source[++i];
-      else if (c === quote) quote = null;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-      out += c;
-    } else if (c === "/" && source[i + 1] === "/") {
-      const end = source.indexOf("\n", i);
-      if (end === -1) break;
-      i = end - 1;
-    } else {
-      out += c;
+/**
+ * Two views of a template, both the source's length so indexes agree:
+ * `text` without comments, and `code` without comments and without what is
+ * inside string literals, except a literal that is exactly an action
+ * (`Button("@actions.signIn")` dispatches; `Text("see @actions.x")` is text).
+ */
+function views(source: string): { readonly text: string; readonly code: string } {
+  const text = Array.from({ length: source.length }, () => " ");
+  const code = [...text];
+  let opened = -1;
+  let escaped = false;
+  lex(source, start(), (char, kind, index) => {
+    if (char === "\n") text[index] = code[index] = "\n";
+    if (kind === "comment") return;
+    text[index] = char;
+    if (kind === "code") code[index] = char;
+    else if (opened === -1) opened = index;
+    else if (escaped) escaped = false;
+    else if (char === "\\") escaped = true;
+    else if (char === source[opened]) {
+      const inner = source.slice(opened + 1, index);
+      if (/^@actions\.[A-Za-z_$][\w$]*$/.test(inner)) {
+        for (let i = opened + 1; i < index; i++) code[i] = source[i]!;
+      }
+      opened = -1;
     }
-  }
-  return out;
+  });
+  return { text: text.join(""), code: code.join("") };
 }
 
 function lineOf(source: string, index: number): number {
@@ -389,14 +434,14 @@ export function checkTemplate(
     readonly running: ReadonlyArray<string>;
   }
 ): TemplateFacts {
-  const text = stripComments(source);
+  const { text, code } = views(source);
   const found: Array<readonly [index: number, message: string]> = [];
   const report = (index: number, message: string) =>
     found.push([index, `line ${lineOf(text, index)}: ${message}`]);
   const actions = new Set<string>();
   const binds = new Set<string>();
 
-  for (const match of text.matchAll(/@actions\.([A-Za-z_$][\w$]*)/g)) {
+  for (const match of code.matchAll(/@actions\.([A-Za-z_$][\w$]*)/g)) {
     const tag = match[1]!;
     if (component.tags.includes(tag)) actions.add(tag);
     else {
@@ -449,7 +494,7 @@ export function checkTemplate(
     }
   }
 
-  for (const match of text.matchAll(/\.bind\(\s*@state\.([\w$.]+)\s*\)/g)) {
+  for (const match of code.matchAll(/\.bind\(\s*@state\.([\w$.]+)\s*\)/g)) {
     const path = match[1]!;
     binds.add(path);
     if (!component.bind.includes(path)) {

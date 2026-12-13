@@ -4,21 +4,36 @@
  * the Model it left.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Schema } from "effect";
-import { Component, UiSchema } from "effect/ui";
+import { Effect, Schema } from "effect";
+import { Command, Component, UiSchema } from "effect/ui";
 import { RemoteEngine, type SessionInfo } from "../packages/core/src/remote/client";
 import { Hypen } from "../packages/effect/src/index";
 import { RemoteServer } from "../packages/server/src/remote/server";
 
-const Message = UiSchema.TaggedEnum({ ClickedIncrement: {} });
+const Message = UiSchema.TaggedEnum({ ClickedIncrement: {}, Started: {}, Loaded: {} });
+const Start = Command.make("Start", {}, () => Effect.succeed(Message.Started()));
+const Load = Command.make("Load", {}, () => Effect.succeed(Message.Loaded()));
 const Counter = Hypen.component(
   Component.define({
     name: "Counter",
-    model: Schema.Struct({ count: Schema.Number, since: Schema.Date }),
+    model: Schema.Struct({
+      count: Schema.Number,
+      since: Schema.Date,
+      starts: Schema.Number,
+      loads: Schema.Number,
+    }),
     message: Message,
   }).logic({
-    init: () => ({ count: 0, since: new Date("2026-01-01T00:00:00.000Z") }),
-    update: { ClickedIncrement: ($) => $.evolve({ count: (n) => n + 1 }) },
+    init: ($) =>
+      $.set({ count: 0, since: new Date("2026-01-01T00:00:00.000Z"), starts: 0, loads: 0 }).run(
+        Command.skipOnRestore(Start.make()),
+        Load.make()
+      ),
+    update: {
+      ClickedIncrement: ($) => $.evolve({ count: (n) => n + 1 }),
+      Started: ($) => $.evolve({ starts: (n) => n + 1 }),
+      Loaded: ($) => $.evolve({ loads: (n) => n + 1 }),
+    },
   })
 ).make({
   view: ({ h, state, actions }) => h`
@@ -74,7 +89,9 @@ describe("@hypen-space/effect over Remote UI", () => {
     const resumed = await connect({ id: sessionId, ...(resumeToken ? { resumeToken } : {}) });
     expect(resumed.info.sessionId).toBe(sessionId);
     expect(resumed.info.isRestored).toBe(true);
-    expect((await resumed.count(2)).count).toBe(2);
+    // Mounted once, from the saved Model: init's Command ran again (one
+    // more load), the skipOnRestore one did not, and nothing ran twice.
+    expect(await resumed.count(2)).toMatchObject({ count: 2, starts: 1, loads: 2 });
     resumed.engine.dispatchAction("ClickedIncrement");
     expect((await resumed.count(3)).count).toBe(3);
     resumed.engine.dispose();
