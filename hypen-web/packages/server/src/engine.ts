@@ -12,6 +12,7 @@
  */
 
 // WASM module types
+import * as wasmNode from "../wasm-node/hypen_engine.js";
 import { WasmEngine } from "../wasm-node/hypen_engine.js";
 import { BaseEngine } from "@hypen-space/core/engine-base";
 import type { Action } from "@hypen-space/core/types";
@@ -58,6 +59,9 @@ export class Engine extends BaseEngine {
 
     this.wasmEngine = new WasmEngine();
     this.wasmEngine.registerDefaultPrimitives();
+    // A free function of the wasm module; absent from builds that predate it.
+    const hostedFeatures = (wasmNode as { hostedFeatures?: unknown }).hostedFeatures;
+    this.hostedFeatureProbe = typeof hostedFeatures === "function" ? (hostedFeatures as () => unknown) : null;
     this.initialized = true;
   }
 

@@ -230,6 +230,7 @@ export type {
   HostedModuleFailureKind,
   HostedModuleProvider,
   HostedModuleSession,
+  HostedMountOptions,
   HostedSessionContext,
 } from "./hosted-module.js";
 export type { ModuleReference } from "./context.js";

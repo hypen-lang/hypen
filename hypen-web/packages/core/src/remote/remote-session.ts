@@ -1574,7 +1574,7 @@ export class RemoteSession {
       );
       return null;
     }
-    const instance = this._hosted.mount(def);
+    const instance = this._hosted.mount(def, this.hostedMountOptions(def));
     this._globalContext.registerModule(def.name.toLowerCase(), instance);
     instance.onStateChange(() => this.noteModuleStateChange());
     return instance;
@@ -1593,9 +1593,24 @@ export class RemoteSession {
       );
       return inertHostedInstance(def.name.toLowerCase());
     }
-    const instance = this._hosted.mount(def);
+    const instance = this._hosted.mount(def, this.hostedMountOptions(def));
     instance.onStateChange(() => this.noteModuleStateChange());
     return instance;
+  }
+
+  /**
+   * A restored session hands a hosted module the state it had in the
+   * previous incarnation (consumed: a later re-mount starts from `init`).
+   * The state lives in the component, so there is no `initialState` to
+   * merge it onto — the module accepts it or is re-initialised.
+   */
+  private hostedMountOptions(def: HostedModuleDefinition): { state: Record<string, unknown> } | undefined {
+    const scope = def.name.toLowerCase();
+    if (!this._restoreModules.has(scope)) return undefined;
+    const saved = this._restoreModules.get(scope);
+    this._restoreModules.delete(scope);
+    if (saved === null || typeof saved !== "object" || Array.isArray(saved)) return undefined;
+    return { state: JSON.parse(JSON.stringify(saved)) as Record<string, unknown> };
   }
 
   /** The session's hosted-module runtime, or `null` (no hosted modules). */
@@ -1619,6 +1634,16 @@ export class RemoteSession {
       Object.assign(modules, this._globalContext.getGlobalState());
     } catch (err) {
       log.error(`Session ${this.id}: module state snapshot failed:`, err);
+    }
+    // A hosted module that is not running (it could not start, or crashed)
+    // has no state to come back to: resuming it would skip its `init`.
+    try {
+      for (const [scope, state] of Object.entries(this._hosted?.resumableStates?.() ?? {})) {
+        if (state === null) delete modules[scope];
+        else modules[scope] = state;
+      }
+    } catch (err) {
+      log.error(`Session ${this.id}: hosted module state snapshot failed:`, err);
     }
     const tree = this.shadow.serialize();
     return {

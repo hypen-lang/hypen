@@ -267,7 +267,32 @@ On the browser side, `Hypen` (from `@hypen-space/web-engine`) instantiates one `
 
 A module can be a prebuilt WebAssembly Component — a `hypen:module` built from
 Rust, Go or TypeScript — running next to the app's TypeScript modules in the
-same engine. Define one with `wasmModule()` and register it:
+same engine.
+
+Modules travel in **packages** (what `hypen build --target wasm` / `hypen
+pack` produce and `hypen add` installs). `loadWasmPackage()` is the way to
+load one: every module and template-only component of the package, each
+component's integrity verified against the manifest, internal names
+namespaced, and only the grants you write — what a module *requests* is never
+applied by itself:
+
+```typescript
+import { RemoteServer, loadWasmPackage } from "@hypen-space/server";
+
+const checkout = loadWasmPackage("@acme/checkout", {
+  grants: { Pricing: { reads: ["Cart"], dispatches: ["Cart"] } },
+});
+
+await new RemoteServer()
+  .app(myApp)
+  .module("App", appModule)
+  .wasmModules(checkout.modules)
+  .components(checkout.components)
+  .listen(3000);
+```
+
+For a single `.wasm` you built or vendored yourself, define it by hand with
+`wasmModule()`:
 
 ```typescript
 import { RemoteServer, wasmModule } from "@hypen-space/server";
@@ -310,10 +335,14 @@ read the module's state and subscribe to it.
 
 | API | |
 |-----|---|
-| `wasmModule(options)` | Define one hosted module. Validates the name, that the file exists and is a Component, the template and the grants; throws `HostedModuleSetupError` |
-| `loadWasmModules(dirOrAppJson, { only?, config? })` | The modules of a `hypen build --target wasm` output (`app.json` + `<Name>.wasm` + `<Name>.hypen`), with the manifest's grants. Returns `{ entry, dir, modules, templates }` |
+| `loadWasmPackage(from, { grants, only?, config?, as?, map?, namespace?, baseDir?, checkLock? })` | **A module package** (an installed npm package name, or a path to a package directory / its `hypen-modules.json`). Verifies integrity, refuses drift from `hypen.lock.json`, namespaces internal names. Returns `{ manifest, dir, modules, components, exports, namespace, names }` |
+| `wasmModule(options)` | **One component by hand.** Validates the name, that the file exists and is a Component, the template and the grants; throws `HostedModuleSetupError` |
+| `wasmModule({ from, name?, grants })`, `wasmModuleFromManifest(from, grants?, { name? })` | One module of a package (shorthands over the above; names are not namespaced) |
+| `loadWasmModules(dirOrAppJson, { only?, config? })` | Your own `hypen build --target wasm` output read through its `app.json`, with the grants that file records (your `hypen.json`). Returns `{ entry, dir, modules, templates }`. For a package from someone else use `loadWasmPackage()` |
 | `server.wasmModules(...definitions)` | Register hosted modules |
-| `server.hostedModules({ storage, storageDir, quotas, onError, maxPendingDelays, fetch, onHttpRequest, privateNetwork, maxConcurrentHttpRequests })` | Storage owners, quotas, the failure hook, and how modules' HTTP requests are sent and policed |
+| `server.components({ Name: template })` | Register template-only components (a package's `components`) |
+| `server.hostedModules({ storage, storageDir, quotas, onError, onModuleOutput, maxPendingDelays, fetch, onHttpRequest, privateNetwork, maxConcurrentHttpRequests })` | Storage owners, quotas, the failure hook, what modules print, and how modules' HTTP requests are sent and policed |
+| `HOSTED_FEATURES` | The hosted-module feature ids this version understands (`"packages"`, `"aliases"`, `"deferred-http"`, `"resume-state"`, …), for tooling that may be newer than the installed server |
 | `server.reloadWasmModule(definition, { reconnect? })` | Hot reload: swap a new build into every live session, keeping state when the new component accepts it. Returns `{ module, sessions, reloaded, stateReset, kept, failed }` |
 | `server.hostedModuleNames` | Names of the app's hosted modules |
 
@@ -343,7 +372,7 @@ return the same key or backend for them. `FileHostedStorage` and
 `wasmModule()` or `prepare()` with a stable `code` (`COMPONENT_MISSING`,
 `COMPONENT_INVALID`, `TEMPLATE_MISSING`, `PREPARE_FAILED`, `UNGRANTED_IMPORT`,
 `UNKNOWN_GRANT_TARGET`, `DUPLICATE_MODULE`, `ENTRY_HOSTED`,
-`MODULE_HOST_MISSING`, `ENGINE_UNSUPPORTED`, ...), the `module`, `file` and
+`MODULE_HOST_MISSING`, `ENGINE_UNSUPPORTED`, `BUILTIN_NAME`, ...), the `module`, `file` and
 `field` concerned, and a `hint`; `formatHostedModuleSetupError(err)` renders
 one. At run time nothing is thrown at the transport: a failing action or
 lifecycle hook, a refused cross-module call, a crash and its recovery are
@@ -351,6 +380,19 @@ passed to `onError` as a `HostedModuleFailure` (`kind`, `module`, `action`,
 `message`, `hint`, `missingGrant`, the engine's cascade `report`) — or logged
 when there is no hook. A crashed instance is replaced before the session's
 next action, with its state reset to what `init` returns.
+
+A module or component named like a built-in element (`Badge`, `Text`,
+`Column`, …) would be shadowed by it, so it is refused at load
+(`BUILTIN_NAME`): rename the export in the package, or install it under
+another name with `as`. A key this version does not know (a grant, an option)
+is refused naming the key: it usually means `@hypen-space/cli` is newer than
+`@hypen-space/server`.
+
+**Sandbox.** A module sees nothing of the server process: no environment
+variables, arguments, working directory, stdin or files, and `wasi:cli/exit`
+ends the module's instance, not the process. What it writes to stdout /
+stderr goes to `onModuleOutput` (logged at debug level without a hook), never
+to the server's own output.
 
 **Effects.** A module's `navigate` effect goes to the session's router; a
 `delay` effect dispatches the named action to the module later (at most 1024
@@ -411,11 +453,13 @@ server.hostedModules({
   Ending the session aborts what is in flight.
 
 **Limits.** The entry module must be TypeScript. Module handlers are
-synchronous. A hosted module's state is not restored when a client reconnects
-— the new connection's instance starts from `init`; a resumed session keeps
-its storage, so keep durable data there. Hosted modules need
+synchronous. When a client reconnects to its session, a hosted module is
+resumed with the state it had (`init` does not run again) where the engine
+build has the `resume-state` feature (`engine.supportsHostedResume`);
+otherwise, and after a crash, it starts from `init`. A resumed session keeps
+its storage either way, so keep durable data there. Hosted modules need
 the server engine build; they are refused by the browser SPA build and by
-`@hypen-space/cf`. Guide: "Prebuilt WASM Modules" in the docs.
+`@hypen-space/cf`. Guide: "Using WASM modules in a TypeScript app" in the docs.
 
 ## Bun Plugin
 
@@ -440,12 +484,12 @@ import template from "./Counter.hypen";
 | `@hypen-space/server/discovery` | Filesystem component discovery |
 | `@hypen-space/server/plugin` | Bun plugin for `.hypen` imports |
 | `@hypen-space/server/remote` | RemoteServer for WebSocket streaming |
-| `@hypen-space/server/hosted` | Hosted (WASM-component) modules: `wasmModule`, `loadWasmModules`, storage backends, errors |
+| `@hypen-space/server/hosted` | Hosted (WASM-component) modules: `loadWasmPackage`, `wasmModule`, the package manifest / lock model, storage backends, errors |
 
 ## Requirements
 
 - Node.js >= 18.0.0 or Bun 1.0+
-- `@hypen-space/core` peer dependency
+- `@hypen-space/core` (a dependency); `@hypen-space/module-host` (optional peer) for hosted WASM modules
 
 ## License
 

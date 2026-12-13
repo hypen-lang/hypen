@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Hosted modules keep their state across a session resume: `BaseEngine.hostedFeatures()` /
+  `supportsHostedResume` (the engine's `"resume-state"` hosted feature), `HostedModuleOptions.state`
+  (`registerHostedModule` seeds the scope and skips `init`), `HostedModuleSession.mount(definition,
+  { state })` / `resumableStates()`, and `RemoteSession` snapshots and restores hosted modules with
+  the in-process ones. Without the engine feature a resumed module starts from `init` as before.
+- `hostedModuleDisplayName()` and `HostedModuleSpec.package`: diagnostics name a package's module
+  by its own name and package, the namespaced name second.
 - Deferred HTTP for hosted modules (`hypen:http/deferred`): `BaseEngine.completeHttpRequest(id,
   result)`, `httpRedirectAllowed(id, url)`, `moduleHttpInFlightLimit()`,
   `setModuleHttpInFlightLimit(n)` and `supportsDeferredHttp` (typed wrappers over the server

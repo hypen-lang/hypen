@@ -252,6 +252,17 @@ export interface HostedSessionContext {
   navigate(path: string): boolean;
 }
 
+/** How {@link HostedModuleSession.mount} starts a module. */
+export interface HostedMountOptions {
+  /**
+   * The state the module had when the session was suspended (a client
+   * reconnect, a dev reload): the module is resumed with it instead of
+   * starting from `init`, where the engine build can do that. Otherwise —
+   * and when the module does not accept the state — it starts from `init`.
+   */
+  readonly state?: Record<string, unknown>;
+}
+
 /**
  * Hosted modules on one session: owns the session's module host (and with
  * it the module's storage), its `delay` timers and crash recovery.
@@ -262,7 +273,14 @@ export interface HostedModuleSession {
    * module that cannot start is reported (kind `"setup"`) and the returned
    * instance stays inert — the rest of the app keeps working.
    */
-  mount(definition: HostedModuleDefinition): HostedModuleInstance;
+  mount(definition: HostedModuleDefinition, options?: HostedMountOptions): HostedModuleInstance;
+  /**
+   * What a session snapshot should hold for each mounted module, by scope:
+   * its current state when it is running, `null` when it is not (it could
+   * not start, or its instance crashed) — a module resumed from the state
+   * of one that never ran would skip the `init` it still needs.
+   */
+  resumableStates?(): Record<string, Record<string, unknown> | null>;
   /**
    * Re-instantiate modules whose instance crashed. Awaited before each
    * client action, so "the next use" of a crashed module finds a fresh

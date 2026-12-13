@@ -41,6 +41,7 @@ import type {
   HostedModuleInstance,
   HostedModuleProvider,
   HostedModuleSession,
+  HostedMountOptions,
   HostedSessionContext,
 } from "@hypen-space/core/hosted-module";
 import { createLogger } from "@hypen-space/core/logger";
@@ -284,6 +285,7 @@ export class HostedModuleService implements HostedModuleProvider {
   private entries = new Map<string, PreparedEntry>();
   private pkg: ModuleHostPackage | null = null;
   private readonly sessions = new Set<SessionRuntime>();
+  private resumeUnsupportedNoted = false;
 
   constructor(options: HostedModulesOptions = {}) {
     this.options = options;
@@ -604,6 +606,20 @@ export class HostedModuleService implements HostedModuleProvider {
     await runtime.start();
     this.sessions.add(runtime);
     return runtime;
+  }
+
+  /**
+   * @internal The engine build cannot resume a module from a saved state:
+   * said once per server (debug level — it is the behaviour of every build
+   * before the feature, not a fault).
+   */
+  noteResumeUnsupported(): void {
+    if (this.resumeUnsupportedNoted) return;
+    this.resumeUnsupportedNoted = true;
+    log.debug(
+      "this engine build has no \"resume-state\" hosted feature: a hosted module of a resumed session starts " +
+        "from `init` (its storage is kept). Rebuild the engine or update @hypen-space/server to keep its state."
+    );
   }
 
   /** @internal */
@@ -1256,14 +1272,65 @@ class SessionRuntime implements HostedModuleSession {
 
   // ── mounting and lifecycle ────────────────────────────────────────────────
 
-  mount(definition: HostedModuleDefinition): HostedModuleInstance {
+  mount(definition: HostedModuleDefinition, options: HostedMountOptions = {}): HostedModuleInstance {
     const scope = scopeOf(definition);
     const existing = this.instances.get(scope);
     if (existing && !existing.destroyed) return existing;
     const mounted = new MountedModule(this, definition, scope);
     this.instances.set(scope, mounted);
+    const state = isPlainObject(options.state) ? options.state : undefined;
+    if (state !== undefined && !this.engine.supportsHostedResume) {
+      this.service.noteResumeUnsupported();
+    } else if (state !== undefined && this.resume(mounted, state)) {
+      return mounted;
+    }
     mounted.registered = this.register(mounted, "setup");
     return mounted;
+  }
+
+  /**
+   * Start `mounted` with the state it had when the session was suspended
+   * instead of from `init`. `false` — with nothing left wired, and the
+   * reason reported — when the engine refuses the state; the caller then
+   * starts the module from `init`.
+   */
+  private resume(mounted: MountedModule, state: Record<string, unknown>): boolean {
+    const { scope, definition } = mounted;
+    const entry = this.service.entry(scope);
+    // What `register` reports on its own; let it.
+    if (!entry || this.linkFailures.has(scope)) return false;
+    try {
+      if (!this.engine.isHostedModule(scope)) this.engine.unregisterModule(scope);
+      this.engine.registerHostedModule(scope, {
+        component: scope,
+        manifest: entry.manifest,
+        config: definition.hosted.config,
+        state,
+      });
+    } catch (err) {
+      this.unreportedFailure = false;
+      this.reserveScope(scope);
+      this.emit({
+        kind: "recovered",
+        scope,
+        message: `the module could not be resumed with the state of the suspended session (${errorMessage(err)}); it starts from \`init\``,
+        cause: err,
+      });
+      return false;
+    }
+    // `init` did not run, so nothing was mirrored yet.
+    this.mirror.set(scope, { bytes: new Uint8Array(), decoded: structuredClone(state) });
+    mounted.registered = true;
+    mounted.resumed = true;
+    return true;
+  }
+
+  resumableStates(): Record<string, Record<string, unknown> | null> {
+    const states: Record<string, Record<string, unknown> | null> = Object.create(null);
+    for (const [scope, mounted] of this.instances) {
+      states[scope] = mounted.registered && !this.crashed.has(scope) ? this.stateOf(scope) : null;
+    }
+    return states;
   }
 
   /** Wire `mounted` into the engine (`register` → `instantiate` → `init`). */
@@ -1339,9 +1406,26 @@ class SessionRuntime implements HostedModuleSession {
 
   activateModule(mounted: MountedModule): void {
     if (this.isClosed || !mounted.registered || this.crashed.has(mounted.scope)) return;
+    // The first activation of a resumed module is the first call that hands
+    // the component the saved state.
+    const resumed = mounted.resumed;
+    mounted.resumed = false;
     try {
       this.engine.activateHostedModule(mounted.scope);
     } catch (err) {
+      if (resumed && !this.crashed.has(mounted.scope)) {
+        // It does not take that state (a rebuilt component whose state
+        // changed shape): start it over, as a hot reload does.
+        this.unreportedFailure = false;
+        this.replaceInstance(mounted, "setup");
+        this.emit({
+          kind: "recovered",
+          scope: mounted.scope,
+          message: `the module did not accept the state of the suspended session (${errorMessage(err)}); it was re-initialised`,
+          cause: err,
+        });
+        return;
+      }
       this.reportThrown(err, { kind: "lifecycle", scope: mounted.scope, action: "<on_activated>" });
     }
   }
@@ -1451,7 +1535,7 @@ class SessionRuntime implements HostedModuleSession {
   }
 
   /** Tear the scope's engine instance down and start it again from `init`. */
-  private replaceInstance(mounted: MountedModule): void {
+  private replaceInstance(mounted: MountedModule, kind: "setup" | "recovered" = "recovered"): void {
     const { scope } = mounted;
     this.cancelTimers(scope);
     this.cancelHttp(scope);
@@ -1465,7 +1549,8 @@ class SessionRuntime implements HostedModuleSession {
       this.quiet -= 1;
     }
     this.crashed.delete(scope);
-    mounted.registered = this.register(mounted, "recovered");
+    mounted.resumed = false;
+    mounted.registered = this.register(mounted, kind);
     if (mounted.registered && mounted.active) this.activateModule(mounted);
   }
 
@@ -1576,6 +1661,8 @@ class MountedModule implements HostedModuleInstance {
   /** Wired in the engine (false: it could not start, or was destroyed). */
   registered = false;
   active = false;
+  /** Started from a suspended session's state and not activated since. */
+  resumed = false;
   private isDestroyed = false;
   private readonly listeners: Array<() => void> = [];
 

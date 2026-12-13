@@ -513,7 +513,9 @@ export class RemoteServer {
    *
    * A changed template is picked up by sessions opened afterwards; pass
    * `{ reconnect: true }` to also send connected clients through `reload()`
-   * (they reconnect; hosted modules start again from `init`).
+   * (they reconnect; a hosted module resumes with its state where the engine
+   * build has the `"resume-state"` hosted feature, else it starts again from
+   * `init`).
    *
    * Rejects with a `HostedModuleSetupError` — every session keeps running
    * the previous instance — when the new component is missing, is not a

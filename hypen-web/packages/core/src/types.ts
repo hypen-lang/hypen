@@ -528,6 +528,15 @@ export type HostedModuleOptions = {
   config?: unknown;
   /** Action-list override. Default: the module's own `actions` export. */
   actions?: string[];
+  /**
+   * Resume the module instead of starting it: the scope is seeded with this
+   * state (a plain JSON object) and the module's `init` does NOT run —
+   * `on_activated` is the first call that sees the state, as after a hot
+   * reload. Needs an engine build with the `"resume-state"` hosted feature
+   * (`BaseEngine.supportsHostedResume`); without it the call throws
+   * `hostedModulesUnsupported` and nothing is registered.
+   */
+  state?: Record<string, unknown>;
 };
 
 /** One hosted module, as registration returns it and `hostedModules()` lists it. */

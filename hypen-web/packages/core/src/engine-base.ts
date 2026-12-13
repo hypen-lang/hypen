@@ -899,6 +899,40 @@ export abstract class BaseEngine {
     return typeof this.wasmEngine?.registerHostedModule === "function";
   }
 
+  /**
+   * @internal Set by the engine subclass in `init()`: the wasm module's
+   * free function `hostedFeatures()` when the build has one.
+   */
+  protected hostedFeatureProbe: (() => unknown) | null = null;
+  private hostedFeatureCache: readonly string[] | null = null;
+
+  /**
+   * The optional features of the hosted-module surface this engine build
+   * has (`"resume-state"`, …). Empty for a build that predates the list, or
+   * before `init()`. Never throws.
+   */
+  hostedFeatures(): readonly string[] {
+    if (this.hostedFeatureCache !== null) return this.hostedFeatureCache;
+    if (!this.wasmEngine) return [];
+    let features: string[] = [];
+    try {
+      const listed: unknown = this.hostedFeatureProbe?.();
+      if (Array.isArray(listed)) features = listed.filter((f): f is string => typeof f === "string");
+    } catch {
+      // An engine that cannot say has none.
+    }
+    this.hostedFeatureCache = Object.freeze(features);
+    return this.hostedFeatureCache;
+  }
+
+  /**
+   * Whether `registerHostedModule` can resume a module from a saved state
+   * (`options.state`) instead of running its `init`.
+   */
+  get supportsHostedResume(): boolean {
+    return this.supportsHostedModules && this.hostedFeatures().includes("resume-state");
+  }
+
   private hostedEngine(): any {
     const engine = this.ensureInitialized();
     if (typeof engine.registerHostedModule !== "function") {
@@ -925,24 +959,36 @@ export abstract class BaseEngine {
    * Instantiate a hosted module, run its `init`, and wire it under `scope`
    * (state slot seeded from `init`, actions routed to it, grants from
    * `manifest.reads` / `manifest.dispatches`). On failure nothing stays wired.
+   *
+   * With `options.state` the module is resumed: the scope is seeded with
+   * that state and `init` does not run (see {@link supportsHostedResume}).
    */
   registerHostedModule(
     scope: string,
     options: HostedModuleOptions = {},
   ): HostedModuleInfo {
     const engine = this.hostedEngine();
-    const { component, manifest, config, actions } = options;
-    return hostedCall(() =>
-      engine.registerHostedModule(
-        scope,
-        component ?? undefined,
-        manifest ?? undefined,
-        config instanceof Uint8Array || config == null
-          ? config
-          : this.unwrapForWasm(config),
-        actions ?? undefined,
-      ),
-    );
+    const { component, manifest, config, actions, state } = options;
+    const args: unknown[] = [
+      scope,
+      component ?? undefined,
+      manifest ?? undefined,
+      config instanceof Uint8Array || config == null ? config : this.unwrapForWasm(config),
+      actions ?? undefined,
+    ];
+    if (state !== undefined && state !== null) {
+      if (!this.supportsHostedResume) {
+        throw hostedModuleError(
+          "hostedModulesUnsupported",
+          "This engine build cannot resume a hosted module from a saved state (it has no " +
+            '"resume-state" hosted feature). Rebuild the engine (`cd hypen-engine-rs && ' +
+            "./build-wasm.sh`) or update @hypen-space/server.",
+        );
+      }
+      // Sixth argument: an older build would silently ignore it and run `init`.
+      args.push(this.unwrapForWasm(state));
+    }
+    return hostedCall(() => engine.registerHostedModule(...args));
   }
 
   /**
