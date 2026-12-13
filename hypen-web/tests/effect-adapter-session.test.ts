@@ -76,6 +76,37 @@ async function connect(session?: { id: string; resumeToken?: string }) {
 }
 
 describe("@hypen-space/effect over Remote UI", () => {
+  test("a client's updateState is ignored unless the module opts in", async () => {
+    const client = await connect();
+    await client.count(0);
+    client.engine.updateState({ count: 99, starts: 50 });
+    await sleep(80);
+    client.engine.dispatchAction("ClickedIncrement");
+    // Still the Model's own count: the override never reached it.
+    expect(await client.count(1)).toMatchObject({ count: 1, starts: 1 });
+    client.engine.dispose();
+
+    const accepting = new RemoteServer()
+      .module("Counter", Hypen.component(Counter.logic).make({ clientState: "accept", view: Counter.template! }))
+      .ui(Counter.template!)
+      .config({ webClient: false });
+    await accepting.listen(0);
+    const saved = url;
+    url = `ws://127.0.0.1:${(accepting as unknown as { server: { port: number } }).server.port}/ws`;
+    try {
+      const traveller = await connect();
+      await traveller.count(0);
+      traveller.engine.updateState({ count: 99 });
+      expect((await traveller.count(99)).count).toBe(99);
+      traveller.engine.dispose();
+      await sleep(50); // let the session finish tearing down before its server goes
+    } finally {
+      url = saved;
+      (accepting as unknown as { stop?: () => void }).stop?.();
+    }
+  });
+
+
   test("a resumed session gets its Model back", async () => {
     const first = await connect();
     expect(await first.count(0)).toMatchObject({ count: 0, since: "2026-01-01T00:00:00.000Z" });

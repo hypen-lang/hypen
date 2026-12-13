@@ -190,6 +190,14 @@ export type MakeOptions<Props, Model, Msg, Events, R> = {
     | undefined;
   /** Receives the component's events, as a parent's `onEmit` would. */
   readonly onEvent?: ((event: Events, context: GlobalContext) => void) | undefined;
+  /**
+   * Whether a connected Remote UI client may replace the Model with the
+   * protocol's `updateState` message (Studio's time travel). Default
+   * `"ignore"`, unlike a plain module: the Model then only changes through
+   * Messages, so what a client can do is exactly the actions the view
+   * exposes. Set `"accept"` for a module you want to time-travel.
+   */
+  readonly clientState?: "accept" | "ignore" | undefined;
   /** Hypen's route-level persistence for this module. Default `true`. */
   readonly persist?: boolean | undefined;
   /**
@@ -1077,6 +1085,7 @@ ${row(makeRefs(as, [], list))}
     ...(template !== undefined ? { template } : {}),
     ...(options.persist !== undefined ? { persist: options.persist } : {}),
     ...(options.store ? { stateStore: options.store } : {}),
+    clientState: options.clientState ?? "ignore",
     handlers: {
       onAction: onAction as never,
       onCreated: (state, context) => {

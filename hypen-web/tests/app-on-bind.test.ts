@@ -136,3 +136,28 @@ describe("handlers.onDnd", () => {
     expect([...refused.instance.getLiveState().list]).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("clientState", () => {
+  const make = (clientState?: "accept" | "ignore") => {
+    const engine = { setModule() {}, registerModule() {}, updateStateSparse() {}, onAction() {} } as unknown as IEngine;
+    const definition = app.defineState({ name: "" }).build();
+    if (clientState) definition.clientState = clientState;
+    return new HypenModuleInstance(engine, definition);
+  };
+
+  test("a client override applies by default and with accept", () => {
+    for (const setting of [undefined, "accept"] as const) {
+      const instance = make(setting);
+      expect(instance.applyClientState({ name: "Ada" })).toBe(true);
+      expect(instance.getLiveState().name).toBe("Ada");
+    }
+  });
+
+  test("ignore drops a client override and nothing else", () => {
+    const instance = make("ignore");
+    expect(instance.applyClientState({ name: "Ada" })).toBe(false);
+    expect(instance.getLiveState().name).toBe("");
+    instance.updateState({ name: "Grace" }); // the server's own writes still apply
+    expect(instance.getLiveState().name).toBe("Grace");
+  });
+});

@@ -1462,22 +1462,37 @@ export class RemoteSession {
     const modules = isPlainObject(message.modules) ? message.modules : null;
     const primaryId = this.host.moduleName.toLowerCase();
     if (!modules || !Object.prototype.hasOwnProperty.call(modules, primaryId)) {
-      if (isPlainObject(message.state)) this._moduleInstance?.updateState(message.state);
+      if (isPlainObject(message.state)) this._moduleInstance?.applyClientState(message.state);
     }
     if (!modules) return;
     for (const [id, state] of Object.entries(modules)) {
       if (!isPlainObject(state)) continue;
       if (this._globalContext.hasModule(id)) {
         try {
-          this._globalContext.getModule(id).setState(state);
+          this._globalContext.applyClientState(id, state);
         } catch (err) {
           log.error(`Session ${this.id}: updateState for module "${id}" failed:`, err);
         }
       } else if (this._restoreModules.has(id)) {
-        // A restored route module not constructed yet: seed it instead.
+        // A restored route module not constructed yet: seed it instead,
+        // unless that module takes no state from clients. The seed would
+        // become its initial state, and be saved with the next snapshot.
+        if (this.definitionOf(id)?.clientState === "ignore") {
+          log.warn(`Session ${this.id}: ignored a client updateState for "${id}" (clientState: "ignore")`);
+          continue;
+        }
         this._restoreModules.set(id, state);
       }
     }
+  }
+
+  /** The definition served under lowercase module id `id`, if this host has one. */
+  private definitionOf(id: string): HypenModuleDefinition<any> | undefined {
+    if (id === this.host.moduleName.toLowerCase()) return this.host.module;
+    for (const [name, def] of this.host.app?.components ?? []) {
+      if (name.toLowerCase() === id) return def;
+    }
+    return undefined;
   }
 
   /**

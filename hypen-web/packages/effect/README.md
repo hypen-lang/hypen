@@ -204,12 +204,18 @@ Messages built by `bind`, `sort` and `pin` from client input are checked
 against the Message Schema like any payload, and a drop's indexes must be
 whole and non-negative.
 
-This is about actions. Hypen's protocol also has an `updateState` message
-(Studio's time travel) with which a connected client can replace a module's
-state, for any module. Here that replaces the Model, with any value the
-Model Schema accepts. If your clients are not trusted with that, gate it at
-the server, as you would for a plain module. When the host loads the template itself, pass
-`actions: ["…"]` instead of `view`.
+Hypen's protocol also has an `updateState` message (Studio's time travel)
+with which a connected client replaces a module's state. Modules made here
+ignore it by default, so the Model only ever changes through Messages. To
+time-travel one, opt in:
+
+```ts
+make({ clientState: "accept", … })
+```
+
+It then replaces the Model with any value the Model Schema accepts. State
+the server restores itself (a resumed session, a `StateStore`) and a
+sibling module's `setState` are not affected by the setting.
 
 ## Reaching Hypen from a Command
 

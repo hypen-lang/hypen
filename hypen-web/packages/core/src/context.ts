@@ -83,6 +83,20 @@ export class HypenGlobalContext<TEvents extends Record<string, unknown> = HypenF
   }
 
   /**
+   * Apply a state override a Remote UI client sent to module `id`. Unlike
+   * `getModule(id).setState`, which is a sibling module's own code, this is
+   * subject to the module's `clientState` setting. False when it was
+   * ignored or there is no such module.
+   */
+  applyClientState(id: string, patch: Record<string, unknown>): boolean {
+    const module = this.modules.get(id);
+    if (!module) return false;
+    if (typeof module.applyClientState === "function") return module.applyClientState(patch);
+    module.updateState(patch);
+    return true;
+  }
+
+  /**
    * Check if a module exists
    */
   hasModule(id: string): boolean {

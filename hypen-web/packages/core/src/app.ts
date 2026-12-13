@@ -271,6 +271,17 @@ export interface HypenModuleDefinition<T = unknown> {
   version?: number;
   initialState: T;
   /**
+   * Whether a connected Remote UI client may replace this module's state
+   * with the protocol's `updateState` message (what Studio's time travel
+   * sends). `"accept"`, the default, applies it. `"ignore"` drops it: the
+   * state then only changes through the module's own actions.
+   *
+   * It governs that one message. State the server restores itself (a
+   * resumed session, a `StateStore`) and a sibling module's `setState` are
+   * not affected.
+   */
+  clientState?: "accept" | "ignore";
+  /**
    * Inline UI template for single-file components.
    * Set via the `.ui(hypen`...`)` method.
    */
@@ -1658,6 +1669,21 @@ export class HypenModuleInstance<T extends object = any> {
    */
   getLiveState(): T {
     return this.state;
+  }
+
+  /**
+   * Apply a state override a Remote UI client sent (`updateState`). False,
+   * with nothing changed, when the definition says `clientState: "ignore"`.
+   */
+  applyClientState(patch: Partial<T>): boolean {
+    if (this.definition.clientState === "ignore") {
+      log.warn(
+        `${this.definition.name || "Module"}: ignored a client updateState (clientState: "ignore")`
+      );
+      return false;
+    }
+    this.updateState(patch);
+    return true;
   }
 
   /**
