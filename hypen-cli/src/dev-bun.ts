@@ -24,7 +24,7 @@ import { importFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
 import { projectServerVersion } from "./server-compat.js";
-import { DevPrebuiltModules, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
+import { DevPrebuiltModules, swapHostedServer, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 
 export { DevServerError };
 
@@ -308,26 +308,49 @@ export async function dev(options: DevOptions): Promise<{
   // Keep framework logs quiet unless --debug — the banner below is the UX.
   configureLogger({ level: debug ? "debug" : "error" });
 
-  const remoteServer = new RemoteServer()
-    .module(entry, entryComponent.module)
-    .source(resolvedComponentsDir)
-    // Mirror actions across all connected clients (tabs + native runners
-    // preview the same scene, like `hypen test`). See the doc comment
-    // above for the per-tab-isolation alternative.
-    .syncActions();
+  const newRemoteServer = () =>
+    new RemoteServer()
+      .module(entry, entryComponent.module)
+      .source(resolvedComponentsDir)
+      // Mirror actions across all connected clients (tabs + native runners
+      // preview the same scene, like `hypen test`). See the doc comment
+      // above for the per-tab-isolation alternative.
+      .syncActions();
+  const hostedOf = (server: ReturnType<typeof newRemoteServer>) => server as unknown as HostedRemoteServer;
+  const projectRoot = resolve(options.root ?? ".");
+
+  /** hypen.json's `wasm` section as it is now (as given, without a config file). */
+  const currentWasm = (): unknown => {
+    if (options.configFile === undefined || !existsSync(options.configFile)) return options.wasm;
+    return (JSON.parse(readFileSync(options.configFile, "utf-8")) as { wasm?: unknown } | null)?.wasm;
+  };
+  // A package added to / removed from hypen.json while the server runs is
+  // applied by replacing the RemoteServer (see `swapHostedServer`); queued,
+  // so two quick edits are applied one after the other.
+  let swapping: Promise<void> = Promise.resolve();
+  let stopped = false;
+  const onSetChanged = (): void => {
+    swapping = swapping.then(applyHostedSet).catch((e) => console.error(`  Hot reload failed: ${e?.message ?? e}`));
+  };
+  const createPrebuilt = (wasm: unknown, reuse?: DevPrebuiltModules) =>
+    DevPrebuiltModules.create({
+      wasm,
+      configFile: options.configFile,
+      componentsDir: resolvedComponentsDir,
+      projectRoot,
+      serverPackage: serverPackage as HostedServerPackage,
+      serverVersion: projectServerVersion(projectRoot).version,
+      onSetChanged: hot ? onSetChanged : undefined,
+      reuse,
+    });
+
+  let remoteServer = newRemoteServer();
 
   // Prebuilt (hosted) modules declared in hypen.json run in the same
   // server. Resolving them throws a BuildError (missing file, not a
   // component, malformed `wasm` section) before anything listens.
-  const prebuilt = await DevPrebuiltModules.create({
-    wasm: options.wasm,
-    configFile: options.configFile,
-    componentsDir: resolvedComponentsDir,
-    projectRoot: resolve(options.root ?? "."),
-    serverPackage: serverPackage as HostedServerPackage,
-    serverVersion: projectServerVersion(resolve(options.root ?? ".")).version,
-  });
-  prebuilt.attach(remoteServer as unknown as HostedRemoteServer);
+  let prebuilt = await createPrebuilt(options.wasm);
+  prebuilt.attach(hostedOf(remoteServer));
 
   try {
     await remoteServer.listen(port);
@@ -341,6 +364,44 @@ export async function dev(options: DevOptions): Promise<{
     }
     throw err;
   }
+  let prebuiltWatcher: { stop: () => void } | null = null;
+
+  async function applyHostedSet(): Promise<void> {
+    if (stopped) return;
+    const { app: registry } = await importFromProject("@hypen-space/core/app", () => import("@hypen-space/core/app"));
+    const serving = await swapHostedServer({
+      current: { server: remoteServer, prebuilt },
+      resolve: () => createPrebuilt(currentWasm(), prebuilt),
+      stop: async (server) => {
+        // `stop()` alone leaves open sockets attached to a server that no
+        // longer answers. `reload()` closes every client the way a hot
+        // reload does (1012), so each one reconnects — to the new server.
+        try {
+          await server.reload();
+        } catch {
+          // Broken sources: the clients are dropped by the stop below.
+        }
+        server.stop();
+      },
+      start: async (next) => {
+        const server = newRemoteServer();
+        next.attach(hostedOf(server));
+        await server.listen(port);
+        return server;
+      },
+      resume: async (server) => {
+        await server.listen(port);
+      },
+      forget: (names) => {
+        for (const name of names) registry.unregister(name);
+      },
+    });
+    remoteServer = serving.server;
+    prebuilt = serving.prebuilt;
+    prebuiltWatcher?.stop();
+    prebuiltWatcher = stopped ? null : prebuilt.watch(hostedOf(remoteServer));
+  }
+
   // Startup noise is suppressed above; from here on, warnings (e.g. a
   // component added mid-session that shadows a built-in) should reach the
   // terminal.
@@ -408,7 +469,7 @@ export async function dev(options: DevOptions): Promise<{
     });
   }
 
-  const prebuiltWatcher = hot ? prebuilt.watch(remoteServer as unknown as HostedRemoteServer) : null;
+  prebuiltWatcher = hot ? prebuilt.watch(hostedOf(remoteServer)) : null;
 
   const serverUrl = `http://localhost:${port}`;
 
@@ -439,6 +500,7 @@ export async function dev(options: DevOptions): Promise<{
   return {
     url: serverUrl,
     stop: () => {
+      stopped = true;
       watcher?.stop();
       prebuiltWatcher?.stop();
       remoteServer.stop();

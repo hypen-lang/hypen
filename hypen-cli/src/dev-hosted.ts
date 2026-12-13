@@ -74,6 +74,19 @@ export interface DevPrebuiltOptions {
   built?: Map<string, BuiltSource>;
   /** The version of `serverPackage` (for the "update @hypen-space/server" message). */
   serverVersion?: string;
+  /**
+   * Called (once per change) when hypen.json now declares a different SET
+   * of hosted modules or packages — something added or removed, which
+   * cannot be hot-reloaded into the running server. The dev server answers
+   * by replacing its server ({@link swapHostedServer}). Without it, the
+   * change is reported with "restart hypen dev".
+   */
+  onSetChanged?: () => void;
+  /**
+   * {@link DevPrebuiltModules.create} only: a previous instance whose
+   * already-built `source` packages are reused instead of built again.
+   */
+  reuse?: DevPrebuiltModules;
 }
 
 /** Directories of a module project whose changes are never source changes. */
@@ -241,7 +254,7 @@ export class DevPrebuiltModules {
   private watchers: FSWatcher[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> = Promise.resolve();
-  /** The set of prebuilt modules changed: a restart is needed (said once). */
+  /** The set of hosted modules changed and nothing can apply it: a restart is needed (said once). */
   private warnedSetChanged = false;
   /** `stop()` was called: queued reloads and finished rebuilds no longer touch the server. */
   private stopped = false;
@@ -287,6 +300,15 @@ export class DevPrebuiltModules {
     const stamps = new Map<string, string>();
     for (const decl of config.packages.values()) {
       if (!decl.source) continue;
+      const previous = options.reuse?.built.get(decl.from);
+      const previousStamp = options.reuse?.sourceStamps.get(decl.from);
+      if (previous !== undefined && previousStamp !== undefined && !built.has(decl.from)) {
+        // Built by the instance this one replaces; its watcher rebuilt it on
+        // every source change since, so it is current.
+        built.set(decl.from, previous);
+        stamps.set(decl.from, previousStamp);
+        continue;
+      }
       stamps.set(decl.from, DevPrebuiltModules.stampOf(decl, options.projectRoot));
       print.info(`  ${pink("Building")} ${decl.from} ${dim("(source package)")}`);
       try {
@@ -300,7 +322,7 @@ export class DevPrebuiltModules {
         print.error("");
       }
     }
-    const instance = new DevPrebuiltModules({ ...options, built });
+    const instance = new DevPrebuiltModules({ ...options, built, reuse: undefined });
     for (const [from, stamp] of stamps) instance.sourceStamps.set(from, stamp);
     for (const note of instance.hosted.notes) print.info(`  ${yellow("Note:")} ${note}`);
     return instance;
@@ -342,6 +364,22 @@ export class DevPrebuiltModules {
 
   get size(): number {
     return this.modules.length;
+  }
+
+  /** The names the hosted modules are registered under (namespaced for package internals). */
+  get installedNames(): string[] {
+    return this.modules.map((m) => m.name);
+  }
+
+  /**
+   * What makes two configurations "the same set": the installed modules and
+   * the declared packages. A different set cannot be hot-reloaded in place.
+   */
+  private static setOf(modules: readonly PrebuiltModule[], config: WasmConfig): string {
+    return JSON.stringify([
+      modules.map((m) => m.name).sort(),
+      [...config.packages.values()].map((d) => `${d.from}${d.source ? " (source)" : ""}`).sort(),
+    ]);
   }
 
   private stamp(module: PrebuiltModule, config: WasmConfig): string {
@@ -464,8 +502,18 @@ export class DevPrebuiltModules {
     this.print.error("");
   }
 
-  private sameSet(modules: readonly PrebuiltModule[]): boolean {
-    return this.modules.map((m) => m.name).sort().join(",") === modules.map((m) => m.name).sort().join(",");
+  /** Whether hypen.json now declares other packages / hand-declared modules than the ones running. */
+  private declaredSetChanged(): boolean {
+    const declared = (config: WasmConfig): string =>
+      JSON.stringify([
+        [...config.packages.values()].map((d) => `${d.from}${d.source ? " (source)" : ""}`).sort(),
+        [...config.modules].filter(([, m]) => m.prebuilt !== undefined).map(([name]) => name).sort(),
+      ]);
+    try {
+      return declared(this.readConfig()) !== declared(this.config);
+    } catch {
+      return false;
+    }
   }
 
   /** Re-read hypen.json's `wasm` section (when a config file was given). */
@@ -504,8 +552,26 @@ export class DevPrebuiltModules {
       config = this.readConfig();
       const hosted = this.resolve(config);
       modules = hosted.modules;
+      if (DevPrebuiltModules.setOf(this.modules, this.config) !== DevPrebuiltModules.setOf(modules, config)) {
+        // Something was added or removed. That is not a reload of what
+        // runs: the dev server replaces its server as a whole (or, without
+        // that hook, the user restarts). Nothing is reloaded piecemeal
+        // here — a half-applied change would be worse than a stale one.
+        if (this.options.onSetChanged !== undefined) {
+          this.options.onSetChanged();
+        } else if (!this.warnedSetChanged) {
+          this.warnedSetChanged = true;
+          const say = (list: readonly PrebuiltModule[]): string => list.map((m) => m.package?.name ?? m.name).sort().join(", ") || "none";
+          this.print.error(
+            `\n  ${yellow("hypen.json:")} the set of hosted modules changed (${say(this.modules)} → ${say(modules)}). ` +
+              `Restart ${pink("hypen dev")} to apply it.\n`
+          );
+        }
+        return;
+      }
+      this.warnedSetChanged = false;
       const components = JSON.stringify(hosted.components.map((c) => [c.name, c.template]));
-      if (components !== this.componentsStamp && this.sameSet(modules)) {
+      if (components !== this.componentsStamp) {
         this.components = hosted.components;
         this.attachComponents(server);
         await server.reload?.();
@@ -513,26 +579,19 @@ export class DevPrebuiltModules {
       }
       this.hosted = hosted;
     } catch (err) {
+      // With the hook, a configuration that does not resolve may still be a
+      // change of set (a package just added, not reviewed yet): the dev
+      // server's own resolution reports it, once, in its words.
+      if (this.options.onSetChanged !== undefined && this.declaredSetChanged()) {
+        this.options.onSetChanged();
+        return;
+      }
       this.printError("Not reloaded — the running modules keep the last good version:", err);
       return;
     }
 
-    const before = this.modules.map((m) => m.name).sort().join(",");
-    const after = modules.map((m) => m.name).sort().join(",");
-    if (before !== after) {
-      if (!this.warnedSetChanged) {
-        this.warnedSetChanged = true;
-        this.print.error(
-          `\n  ${yellow("hypen.json:")} the set of prebuilt modules changed (${before || "none"} → ${after || "none"}). ` +
-            `Restart ${pink("hypen dev")} to apply it.\n`
-        );
-      }
-    } else {
-      this.warnedSetChanged = false;
-    }
-
     for (const module of modules) {
-      if (!this.loaded.has(module.name)) continue; // added: needs a restart
+      if (!this.loaded.has(module.name)) continue;
       const stamp = this.stamp(module, config);
       if (this.loaded.get(module.name) === stamp) continue;
       try {
@@ -568,14 +627,22 @@ export class DevPrebuiltModules {
    * name and renamed over the old one, which a watch on the file would miss.
    */
   watch(server: HostedRemoteServer): { stop: () => void } {
-    if (this.modules.length === 0 && this.config.packages.size === 0) return { stop: () => {} };
+    this.stopped = false;
+    // hypen.json is always watched when there is one: a project with no
+    // hosted modules yet gets its first one from `hypen add`.
+    if (this.modules.length === 0 && this.config.packages.size === 0 && this.options.configFile === undefined) return { stop: () => {} };
     const files = new Set<string>();
     for (const module of this.modules) {
       files.add(module.componentPath);
       if (module.templatePath !== undefined) files.add(module.templatePath);
     }
     for (const component of this.components) files.add(component.templatePath);
-    if (this.options.configFile !== undefined) files.add(resolve(this.options.configFile));
+    if (this.options.configFile !== undefined) {
+      files.add(resolve(this.options.configFile));
+      // `hypen add` writes hypen.json, then the lock: a package is only
+      // usable once both are there.
+      files.add(join(dirname(resolve(this.options.configFile)), "hypen.lock.json"));
+    }
     this.watchSources(server);
     const byDir = new Map<string, Set<string>>();
     for (const file of files) {
@@ -671,4 +738,104 @@ export class DevPrebuiltModules {
     for (const watcher of this.watchers) watcher.close();
     this.watchers = [];
   }
+}
+
+/** A dev server's `RemoteServer` together with the hosted modules attached to it. */
+export interface HostedServing<S> {
+  server: S;
+  prebuilt: DevPrebuiltModules;
+}
+
+export interface SwapHostedOptions<S> {
+  current: HostedServing<S>;
+  /**
+   * Resolve (and build) the new configuration WITHOUT touching anything
+   * that runs: `DevPrebuiltModules.create` on hypen.json as it is now.
+   */
+  resolve(): Promise<DevPrebuiltModules>;
+  /** Stop serving with `server` (connected clients are dropped and reconnect). */
+  stop(server: S): void | Promise<void>;
+  /** Build a server for `prebuilt` — attach included — and start serving with it. */
+  start(prebuilt: DevPrebuiltModules): Promise<S>;
+  /** Start serving again with a server `stop` was called on. */
+  resume(server: S): Promise<void>;
+  /**
+   * Take hosted modules out of the process-wide module registry (the
+   * server registers them there and never removes them).
+   */
+  forget(names: readonly string[]): void | Promise<void>;
+  print?: { error(line: string): void; info(line: string): void };
+}
+
+function printProblem(print: { error(line: string): void }, title: string, err: unknown): void {
+  print.error(`\n  ${yellow(title)}`);
+  if (err instanceof BuildError) for (const line of formatBuildError(err).split("\n")) print.error(line);
+  else if (isHostedSetupError(err)) for (const line of formatHostedSetupError(err)) print.error(`  ${line}`);
+  else print.error(`  ${err instanceof Error ? err.message : String(err)}`);
+  print.error("");
+}
+
+/**
+ * Apply a change to the SET of hosted modules — a package added to or
+ * removed from hypen.json while `hypen dev` runs — by replacing the dev
+ * server's `RemoteServer` as a whole.
+ *
+ * A hosted module cannot be added to or taken out of a running server, so
+ * the change is all-or-nothing, in two steps:
+ *
+ * 1. the new configuration is resolved off to the side (manifests, lock,
+ *    drift, grants, collisions, source builds, server support). A problem
+ *    here is printed and nothing that runs is touched;
+ * 2. the running server is stopped and a new one started in its place.
+ *    Should the new one fail to start, the previous server is started
+ *    again — at every moment there is one fully-configured server or,
+ *    briefly, none; never a server with part of the change.
+ *
+ * Clients reconnect on their own and start a fresh session (the modules
+ * they held state for may no longer exist).
+ *
+ * @returns what is serving afterwards: the new pair, or `current` when the
+ *   change was not applied. Never rejects.
+ */
+export async function swapHostedServer<S>(options: SwapHostedOptions<S>): Promise<HostedServing<S>> {
+  const print = options.print ?? { error: (line: string) => console.error(line), info: (line: string) => console.log(line) };
+  const { current } = options;
+  let next: DevPrebuiltModules;
+  try {
+    next = await options.resolve();
+  } catch (err) {
+    printProblem(print, "hypen.json changed, but was not applied — the dev server keeps running what it had:", err);
+    return current;
+  }
+  const before = new Set(current.prebuilt.packageLines);
+  current.prebuilt.stop();
+  try {
+    await options.stop(current.server);
+    await options.forget(current.prebuilt.installedNames);
+  } catch (err) {
+    printProblem(print, "hypen.json changed, but the running server could not be stopped to apply it:", err);
+    return current;
+  }
+  let server: S;
+  try {
+    server = await options.start(next);
+  } catch (err) {
+    next.stop();
+    printProblem(print, "hypen.json changed, but the new set of hosted modules did not start — going back to the previous one:", err);
+    try {
+      await options.forget(next.installedNames);
+      await options.resume(current.server);
+    } catch (again) {
+      printProblem(print, `The previous server did not come back either. Restart hypen dev.`, again);
+    }
+    return current;
+  }
+  const after = next.packageLines;
+  const added = after.filter((line) => !before.has(line));
+  const removed = [...before].filter((line) => !after.includes(line));
+  print.info(`  ${yellow("Applied")} ${dim("hypen.json: the hosted modules changed; open pages reconnect with a fresh session")}`);
+  for (const line of added) print.info(`  ${dim("+ Package:")} ${line}`);
+  for (const line of removed) print.info(`  ${dim("- Package:")} ${line}`);
+  if (added.length === 0 && removed.length === 0) print.info(`  ${dim("Hosted:")} ${next.names.join(", ") || "none"}`);
+  return { server, prebuilt: next };
 }

@@ -29,7 +29,7 @@ import { createDevA11yChecker, type DevA11yOptions } from "./dev.js";
 import { findPackageRoot, importFromProject, resolveFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
 import { projectServerVersion } from "./server-compat.js";
-import { DevPrebuiltModules, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
+import { DevPrebuiltModules, swapHostedServer, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
 import { acceptUpgrade, type NodeWebSocket } from "./node-ws.js";
 
@@ -301,7 +301,7 @@ export async function dev(options: DevOptions): Promise<{
     );
   }
 
-  const projectRoot = process.cwd();
+  const projectRoot = resolve(options.root ?? process.cwd());
   const resolvedComponentsDir = resolve(componentsDir);
   log("Components directory:", resolvedComponentsDir);
 
@@ -352,22 +352,78 @@ export async function dev(options: DevOptions): Promise<{
 
   configureLogger({ level: debug ? "debug" : "error" });
 
-  const remoteServer = new RemoteServer()
-    .module(entry, entryComponent.module)
-    .source(resolvedComponentsDir)
-    // Mirror actions across all connected clients, like the Bun server.
-    .syncActions();
-  // Prebuilt (hosted) modules declared in hypen.json (see dev-bun.ts).
-  const prebuilt = await DevPrebuiltModules.create({
-    wasm: options.wasm,
-    configFile: options.configFile,
-    componentsDir: resolvedComponentsDir,
-    projectRoot,
-    serverPackage: serverPkg as HostedServerPackage,
-    serverVersion: projectServerVersion(resolve(options.root ?? ".")).version,
-  });
+  const newRemoteServer = () =>
+    new RemoteServer()
+      .module(entry, entryComponent.module)
+      .source(resolvedComponentsDir)
+      // Mirror actions across all connected clients, like the Bun server.
+      .syncActions();
+  const sockets = new Set<NodeWebSocket>();
+
+  // Prebuilt (hosted) modules declared in hypen.json (see dev-bun.ts): a
+  // package added or removed while the server runs is applied by replacing
+  // the RemoteServer behind the same HTTP server (`swapHostedServer`).
+  let swapping: Promise<void> = Promise.resolve();
+  let stopped = false;
+  const onSetChanged = (): void => {
+    swapping = swapping.then(applyHostedSet).catch((e) => console.error(`  Hot reload failed: ${e?.message ?? e}`));
+  };
+  const createPrebuilt = (wasm: unknown, reuse?: DevPrebuiltModules) =>
+    DevPrebuiltModules.create({
+      wasm,
+      configFile: options.configFile,
+      componentsDir: resolvedComponentsDir,
+      projectRoot,
+      serverPackage: serverPkg as HostedServerPackage,
+      serverVersion: projectServerVersion(resolve(options.root ?? ".")).version,
+      onSetChanged: hot ? onSetChanged : undefined,
+      reuse,
+    });
+  let remoteServer = newRemoteServer();
+  let prebuilt = await createPrebuilt(options.wasm);
   prebuilt.attach(remoteServer as HostedRemoteServer);
   await remoteServer.prepare();
+  let prebuiltWatcher: { stop: () => void } | null = null;
+
+  async function applyHostedSet(): Promise<void> {
+    if (stopped) return;
+    const { app: registry } = (await importFromProject(
+      "@hypen-space/core/app",
+      () => import("@hypen-space/core/app"),
+      projectRoot
+    )) as { app: { unregister(name: string): void } };
+    const wasm =
+      options.configFile !== undefined && existsSync(options.configFile)
+        ? () => (JSON.parse(readFileSync(options.configFile as string, "utf-8")) as { wasm?: unknown } | null)?.wasm
+        : () => options.wasm;
+    const serving = await swapHostedServer({
+      current: { server: remoteServer, prebuilt },
+      resolve: async () => createPrebuilt(wasm(), prebuilt),
+      stop: (server) => {
+        // Clients reconnect on 1012 (what a hot reload sends) — to whichever
+        // RemoteServer is in place by then.
+        for (const ws of sockets) ws.close(1012, "Hot reload");
+        sockets.clear();
+        server.stop();
+      },
+      start: async (next) => {
+        const server = newRemoteServer();
+        next.attach(server as HostedRemoteServer);
+        await server.prepare();
+        return server;
+      },
+      resume: async (server) => {
+        await server.prepare();
+      },
+      forget: (names) => {
+        for (const name of names) registry.unregister(name);
+      },
+    });
+    remoteServer = serving.server;
+    prebuilt = serving.prebuilt;
+    prebuiltWatcher?.stop();
+    prebuiltWatcher = stopped ? null : prebuilt.watch(remoteServer as HostedRemoteServer);
+  }
   if (!debug) configureLogger({ level: "warn" });
 
   // Parse every .hypen source before a reload (see dev-bun.ts).
@@ -388,8 +444,6 @@ export async function dev(options: DevOptions): Promise<{
     }
     return clientBundle;
   };
-
-  const sockets = new Set<NodeWebSocket>();
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -425,13 +479,22 @@ export async function dev(options: DevOptions): Promise<{
     const ws = acceptUpgrade(req, socket, head);
     if (!ws) return;
     sockets.add(ws);
-    const session = remoteServer.createSession(
-      {
-        send: (msg: unknown) => ws.send(JSON.stringify(msg)),
-        close: (code?: number, reason?: string) => ws.close(code, reason),
-      },
-      { socketHandle: ws }
-    );
+    let session: ReturnType<typeof remoteServer.createSession>;
+    try {
+      session = remoteServer.createSession(
+        {
+          send: (msg: unknown) => ws.send(JSON.stringify(msg)),
+          close: (code?: number, reason?: string) => ws.close(code, reason),
+        },
+        { socketHandle: ws }
+      );
+    } catch {
+      // Between two RemoteServers (hosted modules being swapped): the
+      // client retries in a moment.
+      sockets.delete(ws);
+      ws.close(1012, "Hot reload");
+      return;
+    }
     ws.listen({
       onMessage: (data) => {
         session.receive(typeof data === "string" ? data : data.toString("utf-8")).catch((err: any) =>
@@ -516,7 +579,7 @@ export async function dev(options: DevOptions): Promise<{
     });
   }
 
-  const prebuiltWatcher = hot ? prebuilt.watch(remoteServer as HostedRemoteServer) : null;
+  prebuiltWatcher = hot ? prebuilt.watch(remoteServer as HostedRemoteServer) : null;
 
   const serverUrl = `http://localhost:${port}`;
 
@@ -544,6 +607,7 @@ export async function dev(options: DevOptions): Promise<{
   return {
     url: serverUrl,
     stop: () => {
+      stopped = true;
       watcher?.stop();
       prebuiltWatcher?.stop();
       for (const ws of sockets) ws.close(1001, "Server stopping");
