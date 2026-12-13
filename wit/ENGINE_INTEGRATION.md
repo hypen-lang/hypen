@@ -59,13 +59,14 @@ and the module docs it points to. The contract itself:
 | Piece | Where | Notes |
 |-------|-------|-------|
 | `ModuleHost` trait + value types (`ReducerOutput`, `Effect`, `ModuleManifest`, HTTP types) | `hypen-engine-rs/src/module_host/mod.rs`, `http.rs`, `aliases.rs` | Always compiled, no heavy deps, so the engine logic is testable with a scripted host |
-| Engine side | `hypen-engine-rs/src/hosted/` | One `HostedModules` composed into `Engine` and, in server JS builds, into `WasmEngine`; it never takes `&mut Engine` |
+| Engine side | `hypen-engine-rs/src/hosted/` | One `HostedModules` composed into `Engine`, in server JS builds into `WasmEngine`, and in `uniffi,module-loader` builds into the UniFFI `HypenEngine`; it never takes `&mut Engine` |
 | Native host | `hypen-engine-rs/src/module_host/wasmtime/` (`module-loader` feature) | One implementation generic over the ABI; sandbox model in its module docs |
 | Bridged host | `hypen-engine-rs/src/module_host/bridged_host.rs` (`module-loader-bridged`) | The engine runs in wasm32 and cannot embed wasmtime, so a JS host does the hosting |
 | JS host | `hypen-web/packages/module-host` | `JsModuleHost`: jco transpile at `prepare()`, link-time gating, scoped storage, deferred HTTP queue; v0.1 only |
 | TypeScript server | `hypen-web/packages/server/src/hosted/` | Per-session instances, storage owners, performs HTTP effects, packages and drift checks |
 | Reference runtime | `hypen-engine-rs/src/bin/hypen_runtime/` (`runtime-bin`) | REPL / `--serve` / `--app`; timers, HTTP worker pool, hot reload, crash recovery |
-| UniFFI | `hypen-engine-rs/src/uniffi/module_host.rs` | `HypenModuleHost`: a bare host (no engine) for Kotlin / Swift embedders |
+| UniFFI engine | `hypen-engine-rs/src/uniffi/hosted.rs` (`uniffi` + `module-loader`) | `HypenEngine` composes `HostedModules` over a `DualHost` it owns: hosted and Kotlin / Swift in-process modules in one engine. Actions and patches are polled, effects are a callback delivered outside the engine lock |
+| UniFFI bare host | `hypen-engine-rs/src/uniffi/module_host.rs` | `HypenModuleHost`: a host with no engine; the embedder folds reducer output itself |
 | Build and install | `hypen-cli/src/wasm/`, `hypen-cli/src/modules/` | `hypen build --target wasm`, `hypen pack`, `hypen add` / `remove` / `modules` |
 
 ## A dispatch, end to end
@@ -228,9 +229,18 @@ is listed in the
   `prepare()`); storage there is localStorage / memory until jco async
   imports or JSPI allow IndexedDB. It does not bound a handler's CPU time or
   memory.
-- **Platform hosts.** `HypenModuleHost` (UniFFI) is tested natively
-  (`test_uniffi_host`); `hypen-host-kotlin/` is an experimental, unverified
-  wrapper with stale generated bindings and no CI. No Swift host library
-  exists yet. Cloudflare Workers cannot host modules (no runtime code
+- **Kotlin / Swift.** The engine side is done and tested natively: the
+  UniFFI `HypenEngine` hosts modules itself in `uniffi,module-loader` builds
+  (`test_uniffi_engine_hosted`: mixed dispatch, every cross-boundary
+  direction, effects, deferred HTTP, resume, reload, crash recovery,
+  threads, Pulley), and the bare `HypenModuleHost` is unchanged
+  (`test_uniffi_host`). Still open: the tracked generated bindings
+  (`hypen-kotlin`, `hypen-server-swift`, `hypen-host-kotlin`) predate that
+  surface and must be regenerated from a `uniffi,module-loader` library; no
+  Kotlin or Swift SDK code uses it yet (effect handler, timers, HTTP client,
+  crash recovery, `take_module_patches`); release pipelines still build
+  `uniffi` alone; and it has not been run on a device (iOS needs
+  `interpreter: true`). `hypen-host-kotlin/` remains an experimental,
+  unverified wrapper of the bare host with stale bindings and no CI. Cloudflare Workers cannot host modules (no runtime code
   generation); the browser SPA build refuses them.
 - **Registry.** `ModuleRegistry` is unused (see above).

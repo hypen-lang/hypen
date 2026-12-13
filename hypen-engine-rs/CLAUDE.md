@@ -241,6 +241,7 @@ Crate always builds as both `cdylib` and `rlib`. Feature flags control which bin
 | `module-loader` | none (adds `WasmtimeHost`/`WasmtimeHostAsync`/`DualHost`) | Hosting `hypen:module` WASM Components natively (wasmtime 46; native targets only). The library surface UniFFI/mobile/desktop embeds link |
 | `runtime-bin` | none (implies `module-loader`; adds the `hypen-runtime` bin and its `tiny_http` / file-watcher deps) | The dev runtime binary (`--serve`, hot reload) |
 | `module-loader-bridged` | more methods on wasm-bindgen `WasmEngine` (implies `js`) | Hosted modules in the JS engine, run by a JS module host (`@hypen-space/module-host`) next to in-process modules. Server builds only |
+| `uniffi` + `module-loader` | more methods on UniFFI `HypenEngine`, plus the bare `HypenModuleHost` object | Hosted modules in the Kotlin/Swift engine, run by a wasmtime host the engine owns. Neither feature implies the other; `uniffi` alone exports exactly what it did before (no wasmtime, same symbols, byte-identical generated bindings) |
 
 `module-loader` links wasmtime into every test binary (~0.5 GB each with debuginfo), so run the
 feature's tests targeted rather than as the whole suite:
@@ -251,7 +252,8 @@ cargo test --features runtime-bin --bin hypen-runtime          # the runtime's u
 cargo test --features runtime-bin --test test_hypen_runtime --test test_hypen_runtime_hardening   # build + drive the hypen-runtime binary
 cargo test --features module-loader --test test_module_host_http   # hypen:http/deferred on the native host + through the engine; httpHosts on wasi:http
 cargo test --features runtime-bin --test test_hypen_runtime_http   # deferred HTTP end to end against an in-process HTTP server
-cargo test --features uniffi,module-loader --test test_uniffi_host
+cargo test --features uniffi,module-loader --test test_uniffi_host            # the bare HypenModuleHost object
+cargo test --features uniffi,module-loader --test test_uniffi_engine_hosted   # hosted modules inside the UniFFI HypenEngine
 cargo test --test test_module_host_routing   # engine-side routing with a mock host, default features
 cargo test --test test_module_host_cascade   # reducer-output fold (ACLs, cascade queue, state, teardown), mock host
 cargo test --lib hosted::                    # the subsystem without an Engine: bad paths, failure report, names, snapshots, paths
@@ -362,8 +364,8 @@ The hosted-module subsystem is `src/hosted/` (`HostedModules`, one field of `Eng
 module-instance methods are delegations). It never takes `&mut Engine`: each call gets an `EngineCtx`
 (`&mut EngineCore`, the in-process handlers as `&dyn ClosureActions`, the renderer as
 `&mut dyn PatchOutlet`), so it is driven in unit tests (`src/hosted/tests.rs`) with a scripted
-`ModuleHost` and no `Engine` — and composed a second time by the JS binding (below), with the JS
-handler map and the JS render callback behind the same two traits.
+`ModuleHost` and no `Engine` — and composed again by the JS binding and by the UniFFI binding (both below), each
+with its own handlers and patch sink behind the same two traits.
 
 **In-process scopes are part of the cross-module contract.** A grant may name a scope that is not
 hosted (an SDK module: closures / JS handlers + host-written state). `reads` on it hands its state
@@ -420,6 +422,92 @@ wasm-node engine + `JsModuleHost` + the committed fixture components, hosted and
 in one engine, every cross-boundary direction, bad paths, re-entrancy, and that the browser build
 has no hosted surface).
 
+### Hosted modules in the UniFFI engine (`uniffi` + `module-loader`)
+
+There is ONE UniFFI engine object. Built with both features, `HypenEngine` composes
+`HostedModules` with its `EngineCore` (`src/uniffi/hosted.rs`), as `Engine` and `WasmEngine` do, so
+a Kotlin or Swift app runs hosted modules next to its own in-process modules in one engine and one
+state tree. The module host is a wasmtime `DualHost` (both ABIs) **owned by the engine**: the
+embedder hands over component bytes and a manifest, never a host object. The bare `HypenModuleHost`
+object (`src/uniffi/module_host.rs`) is unchanged and not needed for this path; the two share the
+host-config parser and the `denied_capabilities` JSON.
+
+Everything is behind `cfg(all(feature = "module-loader", not(target_arch = "wasm32")))` inside the
+`uniffi` module — methods, records, the `HypenError::Module` variant and the `Action.sender` field
+included — so a `uniffi`-only build is the surface it always was. Generated bindings therefore
+belong to ONE feature set: bindings generated from a `uniffi,module-loader` library reference
+symbols a `uniffi`-only library does not have (and the other way round nothing hosted exists).
+
+| `HypenEngine` method (Kotlin/Swift: camelCase) | Does |
+|---|---|
+| `enable_module_host(config_json)` | create the engine's `DualHost` from the same JSON `HypenModuleHost.with_config` takes (`maxMemoryBytes`, `maxCallMs`, `maxStorageValueBytes`, `maxStorageBytes`, `interpreter`, `dataDir`, `cacheDir`; blank = defaults). `interpreter: true` = Pulley, required on iOS. `modulesRegistered` while hosted modules are wired. `has_module_host()` |
+| `register_module_component(component, bytes, manifest_json?)` | host `register` only: compile (once per distinct bytes — the host's table is keyed by content hash), validate, record the manifest. Lets one component run under several scopes |
+| `register_hosted_module(scope, component?, component_bytes?, manifest_json?, config_json?, actions?, state_json?)` → `HostedModule` | host `register` (when bytes are given) → `instantiate` → `init` → `actions`, then wire. `component` defaults to `scope`; no bytes = the component already registered under that name (`unknownComponent` otherwise; a manifest without bytes is `invalidArgument`). `state_json` resumes a module: no `init`, `config_json` unused, not-an-object → `invalidState` with `stage: "resume"` before the host is asked for anything. Nothing stays wired on failure |
+| `reload_hosted_module(scope, component?, component_bytes?, manifest_json?, actions?)` | new instance, state kept (rewire), old instance destroyed. With bytes: hot reload. Without: recovery of a crashed instance |
+| `activate_hosted_module` / `deactivate_hosted_module` / `destroy_hosted_module(scope)` | lifecycle; `false` when the scope hosts nothing. `destroy` always completes the teardown and reports a failed hook afterwards |
+| `dispatch_module_action(scope, name, payload_json?)` | trusted dispatch |
+| `hosted_modules()` / `is_hosted_module(scope)` / `get_module_state(scope)` | introspection; `get_module_state` is the trusted whole-state read (JSON string), also how a server saves state for a later resume |
+| `hosted_module_status(scope)` → `Live` / `Dead { reason }` / `Gone` / `Unknown` | `ModuleHost::instance_status`, no guest call: tells a crash from a reducer error |
+| `denied_capabilities(component)` | JSON list of the imports the manifest does not grant (same shape as `HypenModuleHost`) |
+| `last_module_cascade_report()` | `CascadeReport::to_json()` as a string, or `None` — the same object as JS |
+| `take_module_patches()` | the patches hosted re-renders produced since the last call (below) |
+| `set_module_effect_handler(handler?)` | a `ModuleEffectHandler` callback interface: `on_effect(scope, ModuleEffect)` with `Navigate { path }` / `Delay { ms, then }` / `Http { request: ModuleHttpRequest }` |
+| `complete_http_request(id, ModuleHttpResult)` / `http_redirect_allowed(id, url)` | deferred HTTP completion (`Response { status, headers, body }` or `Failure { kind, message }`); `true` if delivered, `false` if the module is gone; `unknownHttpRequest` |
+| `module_http_in_flight_limit` / `set_…`, `module_dispatch_budget` / `set_…` | the caps |
+| `hosted_features()` (free function) | `"resume-state"` (as in JS), `"component-bytes"`, `"instance-status"`, `"effect-callback"`. No `"list-template-components"`: UniFFI has no such function |
+
+Existing methods gained hooks, each behind the `cfg` and a no-hosted-module fast path:
+`dispatch_action` / `dispatch_client_action` / `dispatch_external` (a routed action a hosted module
+owns drives it; anything else is queued for the SDK exactly as before), `update_state` /
+`update_state_sparse` (host-write subscriber notification), `register_action` (the binding keeps
+the SDK's handler names apart from `EngineCore::registered_actions`, which also lists hosted scoped
+names), `unregister_module` (a hosted scope gets the full teardown).
+
+**This binding polls; it has never called Kotlin/Swift for actions or patches**, and hosted modules
+do not change that:
+
+- **Patches** of a hosted re-render go on a queue: `take_module_patches()` after every call that
+  can run a hosted module, **also when that call returned an error** (`cascadeIncomplete` leaves
+  applied state behind). `update_state*` append the patches their own notifications caused to the
+  batch they return.
+- **In-process handlers** are still reached through `get_pending_actions()`. A hosted module's
+  cross-dispatch to an in-process scope is *accepted* in the cascade — handler registered under
+  `__hypen_scoped:<scope>:<action>`, grant, depth, budget, payload — and *queued* with
+  `Action.sender` = the sending scope. The handler runs when the SDK polls, after the cascade: its
+  failure is the SDK's, never `FailureCause::Handler` in the report, and its state writes notify
+  hosted subscribers as host writes of their own. (This is the one semantic difference from the JS
+  engine, where the handler runs mid-cascade.)
+- **Effects** are the only callback. They are queued while the cascade runs and delivered after
+  the engine lock is released (`EffectOutbox`).
+
+Locking / re-entrancy contract (pinned by `tests/test_uniffi_engine_hosted.rs`):
+
+- The engine is one `Mutex`. **No foreign code runs while it is held** — keep it that way: a new
+  callback must be queued under the lock and delivered after it, never called from inside
+  `with_hosted`. Lock order is engine → outbox; the outbox lock is never held across a handler call
+  or a call into the engine.
+- So an effect handler may call the engine synchronously (dispatch, complete an HTTP request,
+  register); nothing deadlocks and nothing is refused. There is no `engineReentrancy` error because
+  there is no re-entrancy to refuse.
+- Threads serialize on the lock; each call is atomic. Effects are delivered one at a time in engine
+  order by whichever thread is delivering — a call's effects may be handed over on another thread
+  and after that call returned; effects of a handler's own re-entrant call come after it returns.
+- A handler that returns `Err`, throws (UniFFI maps a foreign exception to `HypenError`; one of
+  another type becomes code `callbackFailed`) or panics is logged (`Warn`) and costs that effect
+  only. An HTTP effect whose handler failed is still in flight until completed or its module is
+  destroyed/reloaded. An HTTP effect that finds no handler any more is completed as `denied`.
+
+Errors of the hosted methods are `HypenError::Module { code, detail, scope, stage, report_json }`
+(Kotlin `HypenException.Module`): `code` is stable (table on `Fault` in `src/uniffi/hosted.rs`; the
+codes shared with JS mean the same, plus `unknownComponent`, `callbackFailed`, `enginePoisoned`),
+`report_json` rides `moduleCallFailed` / `cascadeIncomplete`. The field is `detail`, not `message`
+(a Kotlin exception already has one). `dispatch_action` keeps `ActionError` for routing refusals.
+The cascade classification (`HostedModules::cascade_failure_since`) and the wiring-error codes
+(`hosted::wiring_error_code`) are shared with the JS binding.
+
+The tracked generated bindings (`hypen-kotlin`, `hypen-host-kotlin`, `hypen-server-swift`) do NOT
+have this surface until they are regenerated from a `uniffi,module-loader` library.
+
 Folding a reducer output (`dispatch`, `on_activated`, `on_deactivated`) never routes by string:
 `emit` stays in the emitting scope, cross-dispatch and `subscribe` are re-checked against the
 `ModuleGrants` given at `register_module_instance`, and follow-ups drain from a FIFO queue bounded
@@ -468,8 +556,10 @@ and calls `Engine::complete_http_request(id, HttpOutcome)`, which builds the pay
 - **Embedders**: `hypen-runtime` (`bin/hypen_runtime/http.rs`: hyper/tokio/rustls as linked by
   wasmtime-wasi-http — no HTTP stack of its own — on ≤ 8 worker threads; REPL performs inline);
   `WasmEngine` (`completeHttpRequest`, table below; the JS effect handler does the `fetch`);
-  UniFFI's `HypenModuleHost` is a bare module host with no engine, so it only reports
-  `httpRequests` in the dispatch result and the embedder dispatches `then` itself.
+  UniFFI `HypenEngine` (`complete_http_request`, section above; the Kotlin/Swift effect handler
+  performs the request with the platform client). UniFFI's separate `HypenModuleHost` is a bare
+  module host with no engine, so it only reports `httpRequests` in the dispatch result and the
+  embedder dispatches `then` itself.
 
 ### Scope aliases
 

@@ -513,6 +513,16 @@ cargo run --features uniffi --bin uniffi-bindgen -- generate --library target/re
 cargo run --features uniffi --bin uniffi-bindgen -- generate --library target/release/libhypen_engine.dylib --language swift  --out-dir out/swift
 ```
 
+Built with `--features uniffi,module-loader`, the same `HypenEngine` object also hosts
+WASM-component modules (`hypen:module`) next to the app's Kotlin / Swift modules, through a
+wasmtime host it owns: `enableModuleHost(configJson)` (`{"interpreter": true}` on iOS),
+`registerHostedModule(scope, component, bytes, manifestJson, …)`, `dispatchModuleAction`,
+`takeModulePatches()`, a `ModuleEffectHandler` callback for navigate / delay / HTTP effects and
+`completeHttpRequest`. `uniffi` alone builds exactly the surface it always did (no wasmtime), so
+bindings are generated per feature set. The method table and the threading contract are in
+`CLAUDE.md`, "Hosted modules in the UniFFI engine"; the shipped Kotlin / Swift bindings do not
+include it yet.
+
 Non-UniFFI mobile targets can still consume the WASM build via WebView or native WASM runtimes.
 
 ## Project Structure

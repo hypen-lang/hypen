@@ -152,7 +152,8 @@ them. Only `*.wit` files are mirrored; the Markdown here is not.
 | `hypen-runtime` reference binary (`runtime-bin` feature) | `hypen-engine-rs/src/bin/hypen_runtime/` | `.wasm` + `.hypen` apps from the command line, REPL or `--serve` |
 | JS module host | `hypen-web/packages/module-host` (`@hypen-space/module-host`) | v0.1, in Node, Bun and browsers (jco transpile) |
 | TypeScript server integration | `hypen-web/packages/server/src/hosted/` | hosted modules next to TS modules in `RemoteServer` / `hypen dev` |
-| UniFFI module host | `hypen-engine-rs/src/uniffi/module_host.rs` (`HypenModuleHost`) | Kotlin / Swift embedders |
+| UniFFI engine with hosted modules | `hypen-engine-rs/src/uniffi/hosted.rs` (`HypenEngine`, `uniffi` + `module-loader`) | Kotlin / Swift apps: hosted and in-process modules in one engine |
+| UniFFI bare module host | `hypen-engine-rs/src/uniffi/module_host.rs` (`HypenModuleHost`) | Kotlin / Swift embedders that fold reducer output themselves |
 | Kotlin host library | `hypen-host-kotlin/` | **experimental, unverified**: stale generated bindings, no CI |
 
 Build side: `hypen-cli/src/wasm/` (`hypen build --target wasm`, packages) and
