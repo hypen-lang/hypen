@@ -9,6 +9,9 @@ description = "A Rust implementation of the Hypen engine"
 keywords = ["ui", "reactive", "engine", "wasm", "hypen"]
 categories = ["gui", "wasm", "rendering"]
 readme = "README.md"
+# Test inputs only (prebuilt .wasm components and their sources, ~6 MB);
+# nothing under it is read by a build of the library or the binaries.
+exclude = ["tests/fixtures/"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
