@@ -443,6 +443,9 @@ async function acquire(spec: ModuleSpec, project: AppProject, say: (line: string
       }
     }
     case "npm": {
+      // The package manager runs quietly and can take a while on a slow
+      // network: say what is happening before it starts.
+      say(`  ${dim(`Fetching ${spec.spec} with the project's package manager (lifecycle scripts off)…`)}`);
       const { name, command } = await installPackage(project.dir, spec.spec);
       say(`  ${dim(`Installed with: ${command.join(" ")}  (lifecycle scripts are not run)`)}`);
       try {
