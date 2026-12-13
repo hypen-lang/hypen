@@ -313,7 +313,15 @@ connection per hop, the request's time budget for the whole exchange
 allowlist re-checked on each hop (a refused hop completes the request as
 `denied`, saying which host), `Authorization` / `Cookie` dropped when a
 redirect leaves the origin. Not supported: HTTP/2, proxies
-(`HTTPS_PROXY` is ignored), response decompression, connection reuse.
+(`HTTPS_PROXY` is ignored), response decompression, connection reuse, and
+extra trust roots — a server with a self-signed or private-CA certificate
+completes as `network` ("the server's certificate is not trusted").
+
+`httpHosts` is matched against the host *name* of each hop. The address a
+listed name resolves to is not checked, so a module granted `http` can reach
+whatever those names resolve to from this machine (a name re-pointed at a
+loopback or private address included), and one granted every host can reach
+services on `localhost`.
 
 ### `hypen-runtime --serve`
 
