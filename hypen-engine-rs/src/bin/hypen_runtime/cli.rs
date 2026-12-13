@@ -17,7 +17,10 @@ use crate::server::request::Origin;
 /// What the process was asked to do.
 #[derive(Debug, PartialEq)]
 pub enum Command {
-    /// `-h` / `--help`: print [`USAGE`] and exit 0.
+    /// `-h` / `--help`, and `-V` / `--version`: print [`USAGE`] and exit 0.
+    /// Its first line is `hypen-runtime <crate version> — …`, which is
+    /// what `--version` is for (`hypen run wasm` reads it to match a
+    /// `hypen-runtime` on PATH against the CLI's own version).
     Help,
     Run(Box<Options>),
 }
@@ -113,8 +116,10 @@ pub enum Mode {
     },
 }
 
-pub const USAGE: &str = "\
-hypen-runtime — drive a hypen:module .wasm interactively or over HTTP
+pub const USAGE: &str = concat!(
+    "hypen-runtime ",
+    env!("CARGO_PKG_VERSION"),
+    " — drive a hypen:module .wasm interactively or over HTTP
 
 Usage:
   hypen-runtime <module.wasm> [--scope NAME] [--ui FILE.hypen] [--actions a,b,c]
@@ -198,6 +203,7 @@ Server:
                    answered 408; it no longer counts against the 64 requests
                    handled at once. Requires --serve.
   -h, --help       Show this help.
+  -V, --version    Show this help; its first line is `hypen-runtime VERSION`.
 
 Environment:
   HYPEN_RUNTIME_TIMINGS=1
@@ -208,7 +214,8 @@ REPL syntax (per stdin line):
   <action-name> [json-payload]
   <scope>:<action-name> [json-payload]   (qualify when scopes share a name)
 
-EOF / Ctrl-D exits.";
+EOF / Ctrl-D exits."
+);
 
 /// Parse the arguments after the program name.
 pub fn parse<I>(args: I) -> Result<Command, RuntimeError>
@@ -239,7 +246,7 @@ where
                 .ok_or_else(|| RuntimeError::usage(format!("{arg} needs {what}")))
         };
         match arg.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
+            "-h" | "--help" | "-V" | "--version" => return Ok(Command::Help),
             "--app" => app = Some(PathBuf::from(value("a manifest path")?)),
             "--actions" => {
                 let list = split_list(&value("a comma-separated list")?);
@@ -631,6 +638,19 @@ mod tests {
         assert!(usage_error(&["a.wasm", "--call-timeout-ms", "0"]).contains("positive"));
         assert!(usage_error(&["a.wasm", "--scope", "a:b"]).contains("--scope"));
         assert!(usage_error(&["a:b.wasm"]).contains("pass --scope"));
+    }
+
+    #[test]
+    fn version_is_the_first_line_of_the_help() {
+        for flag in ["--version", "-V"] {
+            assert_eq!(run(&[flag]).unwrap(), Command::Help, "{flag}");
+            assert_eq!(run(&["m.wasm", flag, "--frob"]).unwrap(), Command::Help);
+        }
+        let first = USAGE.lines().next().unwrap();
+        assert!(
+            first.starts_with(&format!("hypen-runtime {} — ", env!("CARGO_PKG_VERSION"))),
+            "{first}"
+        );
     }
 
     #[test]
