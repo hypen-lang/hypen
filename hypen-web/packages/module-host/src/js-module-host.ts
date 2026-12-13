@@ -42,7 +42,7 @@ import {
   createStorageImports,
   type HostStorageOptions,
 } from "./storage.ts";
-import { loadWasiImports, type WasiImports } from "./wasi.ts";
+import { ModuleExit, loadWasiImports, type ModuleOutputStream, type WasiImports } from "./wasi.ts";
 import {
   DeferredHttpQueue,
   NOT_IN_A_REDUCER_CALL,
@@ -326,6 +326,12 @@ export interface PrepareInfo {
 export interface JsModuleHostOptions extends HostStorageOptions {
   /** Called after every successful `prepare()` with how it went. */
   onPrepare?: (info: PrepareInfo) => void;
+  /**
+   * Receives what a module writes to its WASI stdout / stderr, one line at a
+   * time (each cut at `MAX_MODULE_OUTPUT_LINE` characters). Without it the
+   * output is dropped: a module never writes to the host process's stdio.
+   */
+  onModuleOutput?: (module: string, stream: ModuleOutputStream, line: string) => void;
 }
 
 /**
@@ -443,7 +449,7 @@ interface InstanceEntry {
  * jco throws a `ComponentError` for that.
  */
 function isTrap(e: unknown): boolean {
-  return e instanceof WebAssembly.RuntimeError || e instanceof RangeError;
+  return e instanceof WebAssembly.RuntimeError || e instanceof RangeError || e instanceof ModuleExit;
 }
 
 export class JsModuleHost {
@@ -463,6 +469,7 @@ export class JsModuleHost {
    */
   #dead = new WeakMap<ModuleBindings, string>();
   readonly #onPrepare: ((info: PrepareInfo) => void) | undefined;
+  readonly #onModuleOutput: JsModuleHostOptions["onModuleOutput"];
 
   /** This host's storage (backends, quotas). Shared by all its modules. */
   readonly storage: HostStorage;
@@ -487,6 +494,7 @@ export class JsModuleHost {
     this.engineState = createEngineStateImport(() => this.#activeCall);
     this.deferredHttp = createDeferredHttpImport(() => this.#activeHttp);
     this.#onPrepare = options.onPrepare;
+    this.#onModuleOutput = options.onModuleOutput;
   }
 
   register(name: string, bytes: Uint8Array | null | undefined, manifest?: ModuleManifest): void {
@@ -542,8 +550,10 @@ export class JsModuleHost {
       grant.kind === "hosts"
         ? { ...wasi.http, [WASI_OUTGOING_HANDLER]: allowlistedOutgoingHandler(wasi.http[WASI_OUTGOING_HANDLER], grant) }
         : wasi.http;
+    const output = this.#onModuleOutput;
     return {
       ...wasi.base,
+      ...wasi.cli(output && ((stream, line) => output(name, stream, line))),
       ...http,
       [LOCAL]: storage.local,
       [APP]: storage.app,

@@ -94,6 +94,7 @@ interface ModuleHostPackage {
     storage: HostedStorageBackend;
     cloudStorage: HostedStorageBackend;
     quotas?: HostedStorageQuotas;
+    onModuleOutput?: (module: string, stream: "stdout" | "stderr", line: string) => void;
   }) => JsModuleHostLike;
   prepareComponent(name: string, bytes: Uint8Array): Promise<PreparedComponentLike>;
 }
@@ -127,6 +128,19 @@ export interface HostedStorageQuotas {
   maxPartitionBytes?: number;
 }
 
+/** One line a hosted module wrote to its WASI stdout / stderr. */
+export interface HostedModuleOutput {
+  /** The module's name as the app knows it. */
+  module: string;
+  /** Its engine scope. */
+  scope: string;
+  sessionId: string;
+  stream: "stdout" | "stderr";
+  /** The line, without its terminator (cut at 8192 characters). */
+  line: string;
+}
+
+/** Options of `RemoteServer.hostedModules()`: storage, quotas, HTTP egress and diagnostics of hosted modules. */
 export interface HostedModulesOptions {
   /**
    * Whose storage a session's modules use. Default: every session owns a
@@ -148,6 +162,13 @@ export interface HostedModulesOptions {
    * the hook's job (alerting, dev diagnostics).
    */
   onError?: (failure: HostedModuleFailure) => void;
+  /**
+   * Receives what hosted modules write to their WASI stdout / stderr (a
+   * `println!`, a Rust panic message), one line at a time. A module never
+   * writes to the server process's own stdio; without a hook the lines are
+   * logged at debug level (`HostedModules` logger).
+   */
+  onModuleOutput?: (output: HostedModuleOutput) => void;
   /** Most pending `delay` effects per module per session. Default 1024. */
   maxPendingDelays?: number;
   /**
@@ -535,6 +556,21 @@ export class HostedModuleService implements HostedModuleProvider {
     }
   }
 
+  private moduleOutput(sessionId: string, scope: string, stream: "stdout" | "stderr", line: string): void {
+    const definition = this.definitions.get(scope);
+    const module = definition?.hosted.label ?? definition?.name ?? scope;
+    const hook = this.options.onModuleOutput;
+    if (!hook) {
+      log.debug(`[${module}] ${stream}: ${line}`);
+      return;
+    }
+    try {
+      hook({ module, scope, sessionId, stream, line });
+    } catch (err) {
+      log.error("hostedModules({ onModuleOutput }) threw:", err);
+    }
+  }
+
   async openSession(context: HostedSessionContext): Promise<HostedModuleSession> {
     const names = this.list().map((d) => d.name).join(", ");
     if (!this.pkg) {
@@ -554,6 +590,7 @@ export class HostedModuleService implements HostedModuleProvider {
       storage: backends.storage,
       cloudStorage: backends.cloudStorage,
       ...(this.options.quotas ? { quotas: this.options.quotas } : {}),
+      onModuleOutput: (scope, stream, line) => this.moduleOutput(context.session.id, scope, stream, line),
     });
     const runtime = new SessionRuntime(this, context, host);
     await runtime.start();

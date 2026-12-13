@@ -131,6 +131,27 @@ silently widen the grant to every host.
 | `reads` | per call | `hypen:engine/state.read`/`subscribe` throw `{ tag: 'permission-denied', val: 'reads' }` unless the target is granted. |
 | `dispatches` | per call | `hypen:engine/state.dispatch` throws `{ tag: 'permission-denied', val: 'dispatches' }` unless granted; granted dispatches are queued into `ReducerOutput.crossDispatch` (never re-entrant). |
 
+### WASI: nothing of the host process
+
+Language runtimes import parts of WASI whether the module uses them or not.
+What the host links carries no authority of the process it runs in — the
+same as the native host's empty WASI context:
+
+| Interface | What a module gets |
+| --- | --- |
+| `wasi:cli/environment` | No environment variables, no arguments, no working directory. |
+| `wasi:cli/exit` | Throws `ModuleExit` into the guest call: a trap, the instance is dead as after any trap. Never `process.exit`. |
+| `wasi:cli/stdin` | A closed stream. |
+| `wasi:cli/stdout`, `stderr` | Line-buffered and handed to `new JsModuleHost({ onModuleOutput(module, stream, line) })` (lines cut at `MAX_MODULE_OUTPUT_LINE` characters); dropped without the hook. Never the process's stdio. |
+| `wasi:cli/terminal-*` | Not a terminal. |
+| `wasi:filesystem` | An empty filesystem: no preopened directory, so no descriptor and no file. |
+| `wasi:clocks`, `wasi:random`, `wasi:io` | preview2-shim's (time, randomness, stream and poll types). |
+| `wasi:sockets` | Never linked. |
+
+preview2-shim's own `cli` and `filesystem` (on Node, passthroughs to
+`process.env`, `process.exit`, fds 0-2 and the real filesystem) are never
+loaded.
+
 Link-time grants are fixed at `prepare()`: re-`register()`-ing with empty
 bytes only refreshes the per-call grants. Register fresh bytes and `prepare()`
 again to change link-time grants. `wasi:filesystem` is always linked as an

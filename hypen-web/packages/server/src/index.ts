@@ -122,6 +122,7 @@ export type {
   WasmKind,
   HostedModuleSetupCode,
   HostedModuleSetupInfo,
+  HostedModuleOutput,
   HostedModulesOptions,
   HostedReloadResult,
   HostedStorageQuotas,

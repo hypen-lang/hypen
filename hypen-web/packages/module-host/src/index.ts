@@ -15,6 +15,8 @@ export type {
   PreparedComponent,
 } from "./js-module-host.ts";
 export type { LoadedVia } from "./loader.ts";
+export { ModuleExit, MAX_MODULE_OUTPUT_LINE } from "./wasi.ts";
+export type { ModuleOutputSink, ModuleOutputStream } from "./wasi.ts";
 export {
   HostStorage,
   MemoryStorageBackend,

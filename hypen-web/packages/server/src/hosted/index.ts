@@ -50,7 +50,7 @@ export {
 } from "./errors.js";
 export type { HostedModuleSetupCode, HostedModuleSetupInfo } from "./errors.js";
 export { HostedModuleService, DEFAULT_MAX_PENDING_DELAYS } from "./runtime.js";
-export type { HostedModulesOptions, HostedReloadResult, HostedStorageQuotas } from "./runtime.js";
+export type { HostedModuleOutput, HostedModulesOptions, HostedReloadResult, HostedStorageQuotas } from "./runtime.js";
 export { DEFAULT_MAX_CONCURRENT_HTTP_REQUESTS, httpTargetNetwork, httpHostsNameExplicitly } from "./http.js";
 export type {
   HostedFetch,
