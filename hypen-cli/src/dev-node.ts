@@ -28,6 +28,7 @@ import { pink, yellow, dim, boldPink } from "./colors.js";
 import { createDevA11yChecker, type DevA11yOptions } from "./dev.js";
 import { findPackageRoot, importFromProject, resolveFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
+import { projectServerVersion } from "./server-compat.js";
 import { DevPrebuiltModules, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
 import { acceptUpgrade, type NodeWebSocket } from "./node-ws.js";
@@ -363,6 +364,7 @@ export async function dev(options: DevOptions): Promise<{
     componentsDir: resolvedComponentsDir,
     projectRoot,
     serverPackage: serverPkg as HostedServerPackage,
+    serverVersion: projectServerVersion(resolve(options.root ?? ".")).version,
   });
   prebuilt.attach(remoteServer as HostedRemoteServer);
   await remoteServer.prepare();

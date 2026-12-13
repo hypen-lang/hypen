@@ -95,6 +95,8 @@ export type BuildErrorCode =
   | "NOT_RECORDED"
   /** A name the package does not have. */
   | "UNKNOWN_PACKAGE_MODULE"
+  /** The project's `@hypen-space/server` lacks a feature the command needs. */
+  | "SERVER_OUTDATED"
   /** A capability is granted to a module whose language's wasm pipeline cannot deliver it. */
   | "CAPABILITY_UNSUPPORTED"
   /** A built component imports an interface its declaration does not cover. */

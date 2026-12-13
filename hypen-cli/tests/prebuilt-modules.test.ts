@@ -506,7 +506,9 @@ describe.skipIf(skip)("hypen dev with prebuilt modules", () => {
     const err = await buildError(
       () => new DevPrebuiltModules({ wasm: p.config().wasm, projectRoot: p.dir, serverPackage: {} })
     );
-    expect(err.code).toBe("PREBUILT_UNSUPPORTED_TARGET");
+    expect(err.code).toBe("SERVER_OUTDATED");
+    expect(err.message).toContain("Update @hypen-space/server");
+    expect(err.message).toContain("for hosted WASM modules");
     expect(err.hint).toContain("@hypen-space/module-host");
     // No prebuilt modules: nothing is required of the server package.
     expect(new DevPrebuiltModules({ wasm: undefined, projectRoot: p.dir, serverPackage: {} }).size).toBe(0);

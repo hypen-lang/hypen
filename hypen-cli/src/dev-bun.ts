@@ -23,6 +23,7 @@ import { createDevA11yChecker, type DevA11yOptions } from "./dev.js";
 import { importFromProject } from "./dev-resolve.js";
 import { DevServerError } from "./dev-errors.js";
 import { createHypenSourceValidator, formatReloadError } from "./dev-diagnostics.js";
+import { projectServerVersion } from "./server-compat.js";
 import { DevPrebuiltModules, type HostedRemoteServer, type HostedServerPackage } from "./dev-hosted.js";
 
 export { DevServerError };
@@ -324,6 +325,7 @@ export async function dev(options: DevOptions): Promise<{
     componentsDir: resolvedComponentsDir,
     projectRoot: resolve(options.root ?? "."),
     serverPackage: serverPackage as HostedServerPackage,
+    serverVersion: projectServerVersion(resolve(options.root ?? ".")).version,
   });
   prebuilt.attach(remoteServer as unknown as HostedRemoteServer);
 

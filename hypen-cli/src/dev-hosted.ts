@@ -21,6 +21,7 @@ import { buildSourcePackage, type BuiltSource } from "./wasm/build.js";
 import { parseWasmConfig, type PackageDeclaration, type WasmConfig } from "./wasm/config.js";
 import { resolveHosted, type PackageComponentUse, type ResolvedHosted } from "./wasm/packages.js";
 import { readProjectConfig } from "./project-config.js";
+import { assertServerSupports, requiredServerFeatures } from "./server-compat.js";
 import type { PrebuiltModule } from "./wasm/types.js";
 
 /** The slice of the project's `@hypen-space/server` this file uses. */
@@ -71,6 +72,8 @@ export interface DevPrebuiltOptions {
   componentsDir?: string;
   /** `source` packages already built (see {@link DevPrebuiltModules.create}). */
   built?: Map<string, BuiltSource>;
+  /** The version of `serverPackage` (for the "update @hypen-space/server" message). */
+  serverVersion?: string;
 }
 
 /** Directories of a module project whose changes are never source changes. */
@@ -245,8 +248,9 @@ export class DevPrebuiltModules {
 
   /**
    * @throws {BuildError} when hypen.json's `wasm` section is malformed or a
-   *   prebuilt module's files are missing / not a component — or the
-   *   project's `@hypen-space/server` predates hosted modules.
+   *   prebuilt module's files are missing / not a component — or
+   *   (`SERVER_OUTDATED`) the project's `@hypen-space/server` lacks something
+   *   these modules need.
    */
   constructor(options: DevPrebuiltOptions) {
     this.options = options;
@@ -259,18 +263,13 @@ export class DevPrebuiltModules {
     this.hosted = this.resolve(this.config);
     this.modules = this.hosted.modules;
     this.components = this.hosted.components;
-    if (this.modules.length > 0 && typeof options.serverPackage.wasmModule !== "function") {
-      throw new BuildError(
-        `hypen.json declares prebuilt modules (${this.names.join(", ")}), but the ` +
-          "project's @hypen-space/server cannot run them.",
-        {
-          code: "PREBUILT_UNSUPPORTED_TARGET",
-          file: "hypen.json",
-          field: this.modules[0]?.field,
-          hint: "update @hypen-space/server (and install @hypen-space/module-host) to a version with hosted-module support",
-        }
-      );
-    }
+    // An older @hypen-space/server in the project: say so now, in one
+    // sentence, instead of failing later on an option it does not know.
+    assertServerSupports({
+      serverPackage: options.serverPackage,
+      needs: requiredServerFeatures(this.modules, this.components),
+      serverVersion: options.serverVersion,
+    });
   }
 
   /**
@@ -372,7 +371,7 @@ export class DevPrebuiltModules {
     const renamed = module.package !== undefined;
     const aliases = module.grants?.aliases ?? {};
     const at = `hypen.json ${module.field}`;
-    // Checked in the constructor.
+    // Checked in the constructor (`assertServerSupports`).
     const wasmModule = this.options.serverPackage.wasmModule!;
     return wasmModule({
       name: module.name,
