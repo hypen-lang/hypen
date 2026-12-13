@@ -1,4 +1,4 @@
-// Hypen Storage capability — v0.1.0 (strawman)
+// Hypen Storage capability — v0.1.0
 //
 // Three sister interfaces, one per visibility scope. Capability granting
 // happens at the *interface* level: a module that imports `hypen:storage/app`

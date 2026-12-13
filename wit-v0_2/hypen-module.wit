@@ -8,7 +8,7 @@
 // itself. Enabled by Component Model async (WASI 0.3.0, released 2026-06;
 // wasmtime 46+ hosts it under the default `component-model-async` feature).
 //
-// Design notes (see also wit/V0_2_NOTES.md §5):
+// Design notes (see also wit/AUTHORING_MODEL.md, "Async modules (v0.2)"):
 //
 // 1. `reducer-output` survives from v0.1 UNCHANGED, so the engine's
 //    path-diff/reactivity pipeline (`portable/diff.rs`) is untouched — it

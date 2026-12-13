@@ -1,4 +1,4 @@
-// Hypen cross-module state capability — v0.1.0 (strawman)
+// Hypen cross-module state capability — v0.1.0
 //
 // The WASM translation of today's `HypenGlobalContext`. Lets one module read a
 // sibling's state and dispatch actions to it — but only as granted by the

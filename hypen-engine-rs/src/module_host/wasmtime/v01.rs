@@ -21,7 +21,8 @@ wasmtime::component::bindgen!({
     world: "module-x",
     // NB: resource keys use the 46-era `<iface>.<resource>` form (dot before
     // the resource name); wasmtime ≤37 accepted `<iface>/<resource>` and 46
-    // rejects it as an unused `with` key. See wit/WASMTIME_46_MIGRATION.md.
+    // rejects it as an unused `with` key. See wit/HISTORY.md, "wasmtime 37 to
+    // 46 migration".
     with: {
         "hypen:storage/local.bucket": crate::module_host::wasmtime::storage::Bucket,
         "hypen:storage/app.bucket": crate::module_host::wasmtime::storage::Bucket,
