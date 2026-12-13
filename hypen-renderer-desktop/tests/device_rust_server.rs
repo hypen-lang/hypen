@@ -263,6 +263,11 @@ async fn serve(stream: tokio::net::TcpStream, device_server: Arc<DeviceServer>) 
             ComponentRegistry::new(),
             Arc::new(ChannelTransport(tx.clone())),
         )
+        // The test client dispatches by bare action name; strict client-action
+        // admission refuses those unless the server lists them.
+        .allow_unbound_client_actions([
+            "supports", "pick", "gallery", "save", "camera", "ping", "done",
+        ])
         .with_device_server(&device_server),
     );
     let writer = tokio::spawn(async move {
