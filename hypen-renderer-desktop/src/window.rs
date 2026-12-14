@@ -3933,6 +3933,19 @@ impl ApplicationHandler<AppEvent> for App {
                         })
                     });
                     log::debug!(target: "hypen_wheel", "wheel dy={dy:.1} at ({cx:.0},{cy:.0}) -> {route:?}");
+                    if log::log_enabled!(target: "hypen_wheel", log::Level::Trace) {
+                        if let Some(layout) = self.layout.as_ref() {
+                            for it in layout.scrollable_items().filter(|it| it.hit_contains(cx, cy)) {
+                                let kids: Vec<String> = self
+                                    .tree
+                                    .children_of(&it.node_id)
+                                    .iter()
+                                    .filter_map(|c| layout.item_by_id(c).map(|k| format!("{}:y={:.0},h={:.0}", c, k.rect.y, k.rect.h)))
+                                    .collect();
+                                log::trace!(target: "hypen_wheel", "  scroller {} rect=({:.0},{:.0},{:.0},{:.0}) meta={:?} live={:?} children={kids:?}", it.node_id, it.rect.x, it.rect.y, it.rect.w, it.rect.h, it.scrollable, self.scrollables.get(&it.node_id));
+                            }
+                        }
+                    }
                     let mut container_damage: Option<crate::layout::Rect> = None;
                     let mut full_damage = false;
                     match route {

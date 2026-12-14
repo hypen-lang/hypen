@@ -8834,3 +8834,49 @@ fn a_column_reverse_scroller_starts_at_its_end_and_scrolls_back() {
     shifted.shift_container_scroll(&tree, "log", 120.0, crate::layout::Viewport::new(800.0, 600.0), 1.0);
     assert_eq!(find_item(&shifted, "row9").rect.y, find_item(&scrolled, "row9").rect.y);
 }
+
+#[test]
+fn a_column_reverse_log_stays_at_its_end_as_rows_arrive() {
+    // The chat: page (fixed height) > pane (flex 1) > log (column-reverse,
+    // scrolls) > body (never shrinks) > rows. A row added later must keep
+    // the last row at the log's bottom, not push it out of sight.
+    let mut patches = vec![
+        create_patch("page", "Column", &[("height.0", json!(400)), ("width.0", json!(300))]),
+        insert_patch("root", "page"),
+        create_patch("pane", "Column", &[("flex.0", json!(1)), ("minHeight.0", json!(0))]),
+        insert_patch("page", "pane"),
+        create_patch("log", "Column", &[("flex.0", json!(1)), ("minHeight.0", json!(0)), ("overflow.0", json!("auto")), ("flexDirection.0", json!("column-reverse"))]),
+        insert_patch("pane", "log"),
+        create_patch("body", "Column", &[("flexShrink.0", json!(0)), ("gap.0", json!(10))]),
+        insert_patch("log", "body"),
+        create_patch("composer", "Column", &[("height.0", json!(60))]),
+        insert_patch("pane", "composer"),
+    ];
+    for i in 0..12 {
+        let id = format!("row{i}");
+        patches.push(create_patch(&id, "Column", &[("height.0", json!(50))]));
+        patches.push(insert_patch("body", &id));
+    }
+    let mut tree = Tree::new();
+    tree.apply_batch(&patches);
+    let mut taffy = TaffyState::new();
+    assert!(taffy.apply_patches(&patches, &tree, 1.0, vp(800.0)));
+    let mut text = TextEngine::new();
+    let scrolls = HashMap::new();
+    let end_of = |pass: &LayoutPass, last: &str| {
+        let log = find_item(pass, "log");
+        (find_item(pass, last).rect.y + 50.0, log.rect.y + log.rect.h, log.scrollable.unwrap())
+    };
+    let pass = LayoutPass::compute_with_state(&mut taffy, &tree, &mut text, (800, 600), 1.0, 0.0, &scrolls, 1);
+    let (row_bottom, log_bottom, meta) = end_of(&pass, "row11");
+    assert_eq!(row_bottom, log_bottom, "starts at the end");
+    assert!(meta.end_anchored && meta.content_h > 600.0, "{meta:?}");
+
+    // A new row arrives.
+    let more = vec![create_patch("row12", "Column", &[("height.0", json!(50))]), insert_patch("body", "row12")];
+    tree.apply_batch(&more);
+    assert!(taffy.apply_patches(&more, &tree, 1.0, vp(800.0)));
+    let pass = LayoutPass::compute_with_state(&mut taffy, &tree, &mut text, (800, 600), 1.0, 0.0, &scrolls, 2);
+    let (row_bottom, log_bottom, _) = end_of(&pass, "row12");
+    assert_eq!(row_bottom, log_bottom, "the new last row is at the end");
+}
