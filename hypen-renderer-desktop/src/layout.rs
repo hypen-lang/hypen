@@ -891,6 +891,13 @@ pub struct ScrollMeta {
     /// recompute lands in the same frame, so shifted-in content is
     /// always emitted, never blank).
     pub emitted_offset: f32,
+    /// A `flex-direction: column-reverse` scroller (a chat log): its
+    /// content is anchored to the END and overflows upward. For such a
+    /// container the scroll offset counts from the end — 0 shows the last
+    /// row, and stays there as content grows — and content moves DOWN as
+    /// the offset rises. `content_h` includes the upward overflow, so the
+    /// usual `max(0, content_h - rect.h)` is still the range.
+    pub end_anchored: bool,
 }
 
 /// Resolved `hover:` pseudo-state overrides (from tw `hover:bg-*` /
@@ -3323,6 +3330,12 @@ impl LayoutPass {
         if delta == 0.0 {
             return;
         }
+        // An end-anchored container's content moves the other way.
+        let end_anchored = self
+            .item_by_id(container_id)
+            .and_then(|it| it.scrollable)
+            .is_some_and(|m| m.end_anchored);
+        let rect_delta = if end_anchored { -delta } else { delta };
         // Strict-descendant test, memoized per node id across the
         // item loop (ancestor chains overlap heavily in a feed).
         let mut desc_memo: HashMap<String, bool> = HashMap::new();
@@ -3353,7 +3366,7 @@ impl LayoutPass {
                 continue;
             }
             shifted_any = true;
-            it.rect.y -= delta;
+            it.rect.y -= rect_delta;
         }
         // `clip_to` is the intersection of every clipping ancestor, not a
         // rectangle owned by exactly one ancestor. Shifting that intersection
@@ -6805,8 +6818,16 @@ fn emit_items(
             let item_state_variants = crate::style::state_variants(node, viewport);
             let scrollable = is_scrollable_node(node, viewport);
             let scroll_off = scrolls.get(rid).copied().unwrap_or(0.0);
+            let end_anchored = scrollable
+                && taffy
+                    .style(node_id)
+                    .is_ok_and(|s| s.flex_direction == FlexDirection::ColumnReverse);
             if scrollable {
-                child_scroll_shift_y = parent_scroll_shift_y + scroll_off;
+                child_scroll_shift_y = if end_anchored {
+                    parent_scroll_shift_y - scroll_off
+                } else {
+                    parent_scroll_shift_y + scroll_off
+                };
             }
             if scrollable || clips_overflow_node(node, viewport) {
                 // A LayoutItem carries one painter clip, so nested CSS clips
@@ -7406,6 +7427,7 @@ fn emit_items(
                                 content_h: 0.0,
                                 baked_offset: scroll_off,
                                 emitted_offset: scroll_off,
+                                end_anchored,
                             })
                         } else {
                             None
@@ -7427,6 +7449,7 @@ fn emit_items(
     }
 
     let mut max_child_bottom_natural = y_natural;
+    let mut min_child_top_natural = y_natural;
     // Video v2 slot visibility: when THIS node is a Video, its children
     // are composition slots and the normative table
     // (`video_v2::slot_visible`) decides which of them are emitted at
@@ -7599,6 +7622,7 @@ fn emit_items(
                 if cb > max_child_bottom_natural {
                     max_child_bottom_natural = cb;
                 }
+                min_child_top_natural = min_child_top_natural.min(y_natural + cl.location.y);
             }
         }
     }
@@ -7607,8 +7631,12 @@ fn emit_items(
         // content_h = total height occupied by children below this
         // container's natural top. Used by the App to clamp the
         // scroll offset against `max(0, content_h - rect.h)`.
-        let content_h = (max_child_bottom_natural - y_natural).max(0.0);
+        let mut content_h = (max_child_bottom_natural - y_natural).max(0.0);
         if let Some(meta) = out[idx].scrollable.as_mut() {
+            if meta.end_anchored {
+                // What overflows above the top is what there is to scroll to.
+                content_h += (y_natural - min_child_top_natural).max(0.0);
+            }
             meta.content_h = content_h;
         }
     }

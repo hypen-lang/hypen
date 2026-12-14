@@ -3960,6 +3960,7 @@ mod tests {
             content_h: 0.0,
             baked_offset: 0.0,
             emitted_offset: 0.0,
+            end_anchored: false,
         }; // keep symbol referenced
     }
 

@@ -1550,9 +1550,14 @@ export class DomDnd {
   private findOrigin(source: DndNode): DndNode | null {
     let best: DndNode | null = null;
     let bestDepth = -1;
+    // A source that names a group passes over an enclosing container of a
+    // different group, so boards can nest (a "pan" backdrop inside a board of cards).
+    const group = source.source?.group ?? null;
     for (const node of this.nodes.values()) {
       if (!node.sort && !node.pin) continue;
       if (!isWithinSubtree(source.element, node.element)) continue;
+      const theirs = node.sort?.group ?? node.pin?.group ?? null;
+      if (group !== null && theirs !== null && group !== theirs) continue;
       const depth = subtreeDepth(node.element);
       if (depth > bestDepth) {
         best = node;

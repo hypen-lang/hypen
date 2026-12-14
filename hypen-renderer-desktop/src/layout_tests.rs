@@ -8791,3 +8791,46 @@ fn a_translated_clipping_container_carries_its_clip_with_it() {
     pass.refresh_transforms(&tree, crate::layout::Viewport::new(800.0, 600.0), 1.0);
     check(&pass);
 }
+
+#[test]
+fn a_column_reverse_scroller_starts_at_its_end_and_scrolls_back() {
+    // A chat log: content anchored to the bottom, overflowing upward.
+    let mut tree = Tree::new();
+    tree.apply(&create_patch(
+        "log",
+        "Column",
+        &[
+            ("height.0", json!(200)),
+            ("width.0", json!(300)),
+            ("overflow.0", json!("auto")),
+            ("flexDirection.0", json!("column-reverse")),
+        ],
+    ));
+    tree.apply(&insert_patch("root", "log"));
+    tree.apply(&create_patch("body", "Column", &[("flexShrink.0", json!(0))]));
+    tree.apply(&insert_patch("log", "body"));
+    for i in 0..10 {
+        let id = format!("row{i}");
+        tree.apply(&create_patch(&id, "Column", &[("height.0", json!(50)), ("flexShrink.0", json!(0))]));
+        tree.apply(&insert_patch("body", &id));
+    }
+    let mut text = TextEngine::new();
+    let mut scrolls = HashMap::new();
+    let pass = LayoutPass::compute_with_scrolls(&tree, &mut text, (800, 600), 1.0, 0.0, &scrolls);
+    let log = find_item(&pass, "log");
+    let meta = log.scrollable.expect("scrollable");
+    assert!(meta.end_anchored);
+    assert_eq!(meta.content_h, 500.0, "all ten rows count, though they overflow upward");
+    let bottom = log.rect.y + log.rect.h;
+    assert_eq!(find_item(&pass, "row9").rect.y + 50.0, bottom, "the last row sits at the bottom");
+
+    // Offset counts from the end: 120 brings content 120px DOWN.
+    scrolls.insert("log".to_string(), 120.0);
+    let scrolled = LayoutPass::compute_with_scrolls(&tree, &mut text, (800, 600), 1.0, 0.0, &scrolls);
+    assert_eq!(find_item(&scrolled, "row9").rect.y + 50.0, bottom + 120.0);
+
+    // The in-place shift moves the same way a fresh emit does.
+    let mut shifted = LayoutPass::compute_with_scrolls(&tree, &mut text, (800, 600), 1.0, 0.0, &HashMap::new());
+    shifted.shift_container_scroll(&tree, "log", 120.0, crate::layout::Viewport::new(800.0, 600.0), 1.0);
+    assert_eq!(find_item(&shifted, "row9").rect.y, find_item(&scrolled, "row9").rect.y);
+}

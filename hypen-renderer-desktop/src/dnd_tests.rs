@@ -2016,3 +2016,70 @@ fn a_handle_inside_a_bound_pinboard_row_drags_the_whole_row() {
     assert_eq!(drop[0].payload["x"], json!((card.x - board.x + 60.0) as f64));
     assert_eq!(drop[0].payload["y"], json!((card.y - board.y + 50.0) as f64));
 }
+
+#[test]
+fn nested_boards_each_take_the_drags_of_their_own_group() {
+    // A pannable viewport (group "pan") holding a surface; on the surface a
+    // board of cards (group "cards") whose backdrop is the pan handle.
+    let mut dnd = new_dnd();
+    let mut tree = Tree::new();
+    let pin = |group: &str| json!({ "group": group, "xKey": "x", "yKey": "y", "grid": null, "bounds": "free", "units": "px" });
+    let source = |group: &str| json!({ "group": group, "handle": false, "activation": "auto" });
+    let abs = |w: i64, h: i64, extra: Vec<(&'static str, Value)>| {
+        let mut v = vec![
+            ("position.0", json!("absolute")),
+            ("left.0", json!(0)),
+            ("top.0", json!(0)),
+            ("width.0", json!(w)),
+            ("height.0", json!(h)),
+        ];
+        v.extend(extra);
+        v
+    };
+    feed(
+        &mut dnd,
+        &mut tree,
+        &[
+            create("view", "Column", vec![("width.0", json!(600)), ("height.0", json!(400)), ("position.0", json!("relative")), ("__dnd.pin", pin("pan")), ("bind", json!("panPins"))]),
+            insert(ROOT_ID, "view"),
+            create("surface", "Column", abs(2000, 1500, vec![])),
+            insert("view", "surface"),
+            create("cards", "Column", abs(2000, 1500, vec![("__dnd.pin", pin("cards")), ("bind", json!("pins"))])),
+            insert("surface", "cards"),
+            create("backdrop", "Column", abs(2000, 1500, vec![("__dnd.key", json!("surface")), ("__dnd.source", source("pan"))])),
+            insert("cards", "backdrop"),
+            create("card", "Column", abs(200, 150, vec![("translateX.0", json!(40)), ("translateY.0", json!(30))])),
+            insert("cards", "card"),
+            create("header", "Row", vec![("width.0", json!(200)), ("height.0", json!(36)), ("__dnd.key", json!("c1")), ("__dnd.source", source("cards"))]),
+            insert("card", "header"),
+        ],
+    );
+    let pass = layout(&tree);
+    let offset = |tree: &Tree, id: &str| tree.get(id).and_then(|n| n.props.get(LOCAL_DX_PROP)).and_then(Value::as_f64);
+
+    // The card's header: the card moves, and the drop is the cards board's.
+    let from = visual_center(&pass, "header");
+    assert!(dnd.pointer_down(&mut tree, &pass, from.0, from.1, 1.0));
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 10.0, from.1);
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 60.0, from.1 + 50.0);
+    assert_eq!(offset(&tree, "card"), Some(60.0));
+    assert_eq!(dnd.pointer_up(&mut tree, None), DndPointerUp::Claimed);
+    let drop = dnd.take_outcomes();
+    assert_eq!(drop[0].action, PIN_ACTION);
+    assert_eq!(drop[0].payload["path"], json!("pins.0"), "the backdrop is not one of the cards");
+    assert_eq!(drop[0].payload["x"], json!(100.0));
+    feed(&mut dnd, &mut tree, &[set_prop("card", "translateX.0", json!(100)), set_prop("card", "translateY.0", json!(80))]);
+    assert!(!dnd.is_active());
+
+    // Empty backdrop: the whole surface moves, and the drop is the viewport's.
+    let pass = layout(&tree);
+    assert!(dnd.pointer_down(&mut tree, &pass, 500.0, 350.0, 1.0));
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), 490.0, 350.0);
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), 440.0, 320.0);
+    assert_eq!(offset(&tree, "surface"), Some(-60.0));
+    assert_eq!(offset(&tree, "backdrop"), None);
+    assert_eq!(dnd.pointer_up(&mut tree, None), DndPointerUp::Claimed);
+    let drop = dnd.take_outcomes();
+    assert_eq!(drop[0].payload["path"], json!("panPins.0"));
+    assert_eq!(drop[0].payload["x"], json!(-60.0));
+}

@@ -1229,10 +1229,25 @@ impl DesktopDnd {
 
     /// Nearest enclosing sortable / pinboard of a source (parent walk).
     fn find_origin(&self, tree: &Tree, source: &str) -> Option<String> {
+        // A source that names a group belongs to that group's container: it
+        // passes over an enclosing container of a DIFFERENT group. That is
+        // what lets boards nest — a backdrop of group "pan" lying inside a
+        // board of cards still belongs to the outer, pannable board.
+        let group = self
+            .nodes
+            .get(source)
+            .and_then(|n| n.source.as_ref())
+            .and_then(|s| s.group.as_deref());
         let mut current = tree.parent_of(source);
         while let Some(cur) = current {
-            if self.nodes.get(cur).is_some_and(DndNode::is_container) {
-                return Some(cur.to_string());
+            if let Some(node) = self.nodes.get(cur).filter(|n| n.is_container()) {
+                let foreign = matches!(
+                    (group, node.container_group()),
+                    (Some(mine), Some(theirs)) if mine != theirs
+                );
+                if !foreign {
+                    return Some(cur.to_string());
+                }
             }
             current = tree.parent_of(cur);
         }
@@ -1245,6 +1260,17 @@ impl DesktopDnd {
         let mut members: HashSet<String> = HashSet::new();
         for (id, node) in &self.nodes {
             if node.source.is_none() || id == container {
+                continue;
+            }
+            // A source of another group is not one of this board's items.
+            let foreign = matches!(
+                (
+                    node.source.as_ref().and_then(|s| s.group.as_deref()),
+                    self.nodes.get(container).and_then(|c| c.container_group()),
+                ),
+                (Some(mine), Some(theirs)) if mine != theirs
+            );
+            if foreign {
                 continue;
             }
             if let Some(item) = item_of(tree, container, id) {
@@ -1334,7 +1360,16 @@ impl DesktopDnd {
         let source_group = self.effective_group(source, origin);
         if z.is_container() {
             let group = z.container_group();
-            return is_descendant || (group.is_some() && source_group.as_deref() == group);
+            // Own children, unless the source names another group (it then
+            // belongs to that group's board — see `find_origin`).
+            let explicit = self
+                .nodes
+                .get(source)
+                .and_then(|n| n.source.as_ref())
+                .and_then(|s| s.group.as_deref());
+            let foreign = matches!((explicit, group), (Some(mine), Some(theirs)) if mine != theirs);
+            return (is_descendant && !foreign)
+                || (group.is_some() && source_group.as_deref() == group);
         }
         if !z.zone_enabled {
             return false;

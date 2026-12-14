@@ -3025,6 +3025,8 @@ impl App {
         };
         let r = item.visual_rect();
         let changed = match reveal_target_for(&self.tree, layout, &id, viewport) {
+            // An end-anchored log is scrolled by the user, not by focus.
+            RevealTarget::Container(_, _, meta) if meta.end_anchored => false,
             RevealTarget::Container(cid, crect, meta) => {
                 let cur = self.scrollables.get(&cid).copied().unwrap_or(0.0);
                 let max = (meta.content_h - crect.h).max(0.0);
@@ -4776,6 +4778,8 @@ pub(crate) fn wheel_route(
         if let Some(target) = item.scrollable.and_then(|meta| {
             let max = (meta.content_h - item.rect.h).max(0.0);
             let current = offsets.get(&item.node_id).copied().unwrap_or(0.0);
+            // End-anchored (column-reverse): the offset counts from the end.
+            let delta = if meta.end_anchored { -delta } else { delta };
             let offset = (current + delta).clamp(0.0, max);
             ((offset - current).abs() > f32::EPSILON).then(|| WheelContainerTarget {
                 id: item.node_id.clone(),
@@ -4805,6 +4809,7 @@ pub(crate) fn wheel_route(
         };
         let max = (meta.content_h - item.rect.h).max(0.0);
         let current = offsets.get(&item.node_id).copied().unwrap_or(0.0);
+        let delta = if meta.end_anchored { -delta } else { delta };
         let offset = (current + delta).clamp(0.0, max);
         if (offset - current).abs() <= f32::EPSILON {
             continue;
