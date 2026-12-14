@@ -674,9 +674,11 @@ impl App {
 
         // `.onKey(@actions.x)` on the focused single-line Input: the key it
         // names (Enter by default) dispatches the action, as the DOM
-        // renderer's keydown listener does. A Textarea keeps Enter for
-        // newlines, so it is left to the handling below.
-        if editing_focused && !self.focused_is_multiline() {
+        // renderer's keydown listener does. A Textarea with `.onKey` (a
+        // chat composer) sends on the key too, and keeps Shift+Enter for a
+        // newline; without `.onKey` nothing resolves and Enter falls
+        // through to the newline handling below.
+        if editing_focused && (!self.focused_is_multiline() || !shift) {
             if let Some(handled) = self.dispatch_input_key_action(ev) {
                 return handled;
             }

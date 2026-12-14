@@ -630,6 +630,22 @@ impl VelloPainter {
         if items.is_empty() {
             return;
         }
+        // One fragment is appended under ONE outer clip — its first
+        // item's. That is only right while every item shares that clip.
+        // A slice can resume after a nested scroller's own subtrees (a
+        // card's composer, then the next card on the board), and then
+        // its first item sits inside a clipping ancestor the later items
+        // are not in: appended whole, the next card was cropped to the
+        // previous card's box. Paint each run of equal clips as its own
+        // fragment (the key carries the item ids, so runs never collide).
+        let same_clip = |a: &crate::layout::LayoutItem, b: &crate::layout::LayoutItem| {
+            a.clip_to == b.clip_to && a.clip_radius == b.clip_radius
+        };
+        if let Some(split) = items.iter().position(|it| !same_clip(it, &items[0])) {
+            self.paint_cached_subtree_fragment(&items[..split], root_id, scale_factor);
+            self.paint_cached_subtree_fragment(&items[split..], root_id, scale_factor);
+            return;
+        }
 
         let key = subtree_cache_key(root_id, items, &self.interaction);
         let outer_clip = items[0].clip_to;
@@ -3475,6 +3491,27 @@ mod tests {
         painter.build_scene(&layout, (800, 600), 1.0, 0.0);
         assert_eq!(painter.subtree_cache_misses(), 3);
         assert_eq!(painter.subtree_cache_hits(), 3);
+    }
+
+    #[test]
+    fn a_slice_whose_items_have_different_clips_is_painted_as_separate_fragments() {
+        // Two cards on one board (one cache root). The slice starts with an
+        // item inside the first card's clip and goes on to the second card,
+        // which that clip does not contain: appended as one fragment under
+        // the first item's clip, the second card would be cropped away.
+        let mut layout = three_post_layout();
+        let first_card = LayoutRect { x: 0.0, y: 0.0, w: 400.0, h: 100.0 };
+        for item in &mut layout.items {
+            item.subtree_root = Some("board".to_string());
+        }
+        layout.items[0].clip_to = Some(first_card);
+        let mut painter = VelloPainter::new();
+        painter.build_scene(&layout, (800, 600), 1.0, 0.0);
+        // One fragment for the item in the first card, one for the rest.
+        assert_eq!(painter.subtree_cache_misses(), 2);
+        assert_eq!(painter.subtree_cache_len(), 2);
+        painter.build_scene(&layout, (800, 600), 1.0, 0.0);
+        assert_eq!(painter.subtree_cache_hits(), 2);
     }
 
     #[test]

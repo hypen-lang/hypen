@@ -1580,6 +1580,24 @@ impl DesktopDnd {
             Some(o) if self.nodes.get(o).is_some_and(|n| n.sort.is_some()) => {
                 item_of(tree, o, &source).unwrap_or_else(|| source.clone())
             }
+            // A pinboard bound to a list positions its rows itself (the
+            // author places each ForEach row from the row's x / y). A
+            // `.draggable()` handle inside such a row — a card's header —
+            // must carry the whole row, like a sortable's handle does;
+            // offsetting the handle alone left the card behind until the
+            // drop. A reserved-mode pin keeps moving its own source: that
+            // is the node the engine's injected translate sits on.
+            Some(o)
+                if self
+                    .nodes
+                    .get(o)
+                    .is_some_and(|n| n.pin.is_some() && n.bind.is_some())
+                    && !tree
+                        .get(&source)
+                        .is_some_and(|n| n.props.contains_key(wire::DND_PIN_GROUP_PROP)) =>
+            {
+                item_of(tree, o, &source).unwrap_or_else(|| source.clone())
+            }
             _ => source.clone(),
         };
         let origin_index = origin

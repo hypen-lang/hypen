@@ -1418,7 +1418,12 @@ export class DomDnd {
   // --------------------------------------------------------------------------
 
   private openDrag(source: DndNode, origin: DndNode | null, mode: ActiveDrag["mode"]): ActiveDrag {
-    const item = origin?.sort ? this.itemOf(origin, source.element) ?? source.element : source.element;
+    // A sortable moves its direct child containing the source. So does a pinboard
+    // bound to a list: the author positions each row, and a handle inside a row (a
+    // card's header) must carry the whole row. A reserved-mode pin moves its own
+    // source — the node the engine's injected translate sits on.
+    const movesRow = origin !== null && (origin.sort !== null || (origin.pin !== null && origin.bind !== null && source.pinGroup === null));
+    const item = movesRow ? this.itemOf(origin!, source.element) ?? source.element : source.element;
     const itemId = item.dataset?.hypenId ?? null;
     const originIndex = origin ? this.indexOf(origin, item) : null;
     const from: DndLocation = origin

@@ -626,6 +626,11 @@ function createKeyHandler(defaultKey: string = "Enter"): ApplicatorHandler {
       if (keyEvent.key !== keyToMatch) {
         return;
       }
+      // A multi-line field keeps Shift+Enter for a newline (a chat composer
+      // sends on Enter); the desktop renderer does the same.
+      if (keyToMatch === "Enter" && keyEvent.shiftKey && (event.target as HTMLElement | null)?.tagName === "TEXTAREA") {
+        return;
+      }
 
       event.preventDefault();
 

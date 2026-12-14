@@ -1945,3 +1945,74 @@ fn file_drag_enter_envelope_resolves_against_the_real_engine() {
     assert_eq!(payload["type"], json!("filedragenter"));
     assert_eq!(payload["items"], json!(2));
 }
+
+#[test]
+fn a_handle_inside_a_bound_pinboard_row_drags_the_whole_row() {
+    // A card on a board: the header is the `.draggable()` handle, the card
+    // (the ForEach row the author positions) is what must move with it.
+    let mut dnd = new_dnd();
+    let mut tree = Tree::new();
+    feed(
+        &mut dnd,
+        &mut tree,
+        &[
+            create(
+                "board",
+                "Stack",
+                vec![
+                    ("width.0", json!(600)),
+                    ("height.0", json!(400)),
+                    (
+                        "__dnd.pin",
+                        json!({ "group": null, "xKey": "x", "yKey": "y", "grid": null, "bounds": "clamp", "units": "px" }),
+                    ),
+                    ("bind", json!("cards")),
+                ],
+            ),
+            insert(ROOT_ID, "board"),
+            create(
+                "card",
+                "Column",
+                vec![
+                    ("position.0", json!("absolute")),
+                    ("left.0", json!(40)),
+                    ("top.0", json!(30)),
+                    ("width.0", json!(200)),
+                    ("height.0", json!(150)),
+                ],
+            ),
+            insert("board", "card"),
+            create(
+                "header",
+                "Row",
+                vec![
+                    ("width.0", json!(200)),
+                    ("height.0", json!(36)),
+                    ("__dnd.key", json!("c1")),
+                    ("__dnd.source", source_spec()),
+                ],
+            ),
+            insert("card", "header"),
+        ],
+    );
+    let pass = layout(&tree);
+    let board = pass.item_by_id("board").expect("board").rect;
+    let from = center(&pass, "header");
+    assert!(dnd.pointer_down(&mut tree, &pass, from.0, from.1, 1.0));
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 10.0, from.1);
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 60.0, from.1 + 50.0);
+    let offset = |id: &str| {
+        tree.get(id)
+            .and_then(|n| n.props.get(LOCAL_DX_PROP))
+            .and_then(Value::as_f64)
+    };
+    assert_eq!(offset("card"), Some(60.0), "the card follows the pointer");
+    assert_eq!(offset("header"), None, "the handle is not moved on its own");
+    assert_eq!(dnd.pointer_up(&mut tree, None), DndPointerUp::Claimed);
+    let drop = dnd.take_outcomes();
+    assert_eq!(drop[0].action, PIN_ACTION);
+    assert_eq!(drop[0].payload["path"], json!("cards.0"));
+    let card = pass.item_by_id("card").expect("card").rect;
+    assert_eq!(drop[0].payload["x"], json!((card.x - board.x + 60.0) as f64));
+    assert_eq!(drop[0].payload["y"], json!((card.y - board.y + 50.0) as f64));
+}
