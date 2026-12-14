@@ -48,6 +48,9 @@ import {
 import { ariaHandlers } from "./aria.js";
 import { frameworkLoggers } from "@hypen-space/core/logger";
 
+/** `data-hypen-type` of the chart marks (see `components/chart.ts`). */
+const CHART_MARK_TYPES = new Set(["line", "area", "bars", "points", "axis", "rule", "marker", "path"]);
+
 const log = frameworkLoggers.renderer;
 
 /**
@@ -808,6 +811,17 @@ export class ApplicatorRegistry {
 
     // Unresolvable variant marker: apply nothing.
     if (name.includes('@') || name.includes(':')) return;
+
+    // A chart mark's `x` / `y` / `d` / `r` are DATA coordinates the chart
+    // projects itself. They are also real CSS geometry properties on SVG
+    // elements, and an inline `x: 120px` outranks the attribute the chart
+    // wrote: a `Marker(x: @item.x, y: @item.y)` was pinned at raw pixels.
+    if (
+      (name === "x" || name === "y" || name === "d" || name === "r") &&
+      CHART_MARK_TYPES.has(element.dataset?.hypenType ?? "")
+    ) {
+      return;
+    }
 
     // Normal property: convert camelCase to kebab-case and apply
     const cssName = this.toKebabCase(name);

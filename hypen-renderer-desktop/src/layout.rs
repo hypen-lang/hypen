@@ -479,7 +479,7 @@ impl Rect {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 
-    fn intersection(self, other: Self) -> Self {
+    pub(crate) fn intersection(self, other: Self) -> Self {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
         let right = (self.x + self.w).min(other.x + other.w);
@@ -4354,26 +4354,7 @@ fn build_subtree(
             if !(is_marker && inside_chart) {
                 return None;
             }
-            let pad = padding_with(node, &vs);
-            let mut style = Style {
-                display: Display::Flex,
-                flex_direction: FlexDirection::Column,
-                position: Position::Absolute,
-                inset: Rect_ {
-                    top: LengthPercentageAuto::length(0.0),
-                    right: LengthPercentageAuto::auto(),
-                    bottom: LengthPercentageAuto::auto(),
-                    left: LengthPercentageAuto::length(0.0),
-                },
-                padding: Rect_ {
-                    left: length(pad.left * scale),
-                    right: length(pad.right * scale),
-                    top: length(pad.top * scale),
-                    bottom: length(pad.bottom * scale),
-                },
-                border: border_to_taffy(border_with(node, &vs), scale),
-                ..Default::default()
-            };
+            let mut style = marker_style(node, &vs, scale);
             apply_flex_props(&mut style, node, &vs, scale);
             apply_size_props(&mut style, node, &vs, scale);
             let mut children = Vec::new();
@@ -5030,6 +5011,37 @@ pub(crate) fn is_layout_prop(name: &str) -> bool {
 /// (`padding:hover`, …) resolve into the geometry. An empty slice
 /// resolves only responsive breakpoints — the behaviour every call site
 /// had before interaction states were threaded in.
+/// Layout style of a chart `Marker`: out of flow at the chart's origin and
+/// content-sized on both axes — the chart moves it to its data point at
+/// emit time, offset by the anchor rule against the box's own size. Left
+/// to the chart's cross-axis stretch the box took the chart's whole
+/// height, and every anchor that offsets by that height (`top`, `center`,
+/// `left`, `right`) landed far from its point.
+fn marker_style(node: &crate::tree::Node, vs: &VariantState, scale: f32) -> Style {
+    let pad = padding_with(node, vs);
+    Style {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Column,
+        position: Position::Absolute,
+        align_self: Some(AlignSelf::Start),
+        justify_self: Some(AlignSelf::Start),
+        inset: Rect_ {
+            top: LengthPercentageAuto::length(0.0),
+            right: LengthPercentageAuto::auto(),
+            bottom: LengthPercentageAuto::auto(),
+            left: LengthPercentageAuto::length(0.0),
+        },
+        padding: Rect_ {
+            left: length(pad.left * scale),
+            right: length(pad.right * scale),
+            top: length(pad.top * scale),
+            bottom: length(pad.bottom * scale),
+        },
+        border: border_to_taffy(border_with(node, vs), scale),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn node_style_with(
     node: &crate::tree::Node,
     scale: f32,
@@ -5072,6 +5084,13 @@ pub(crate) fn node_style_with(
         media_style(node, &vs, scale)
     } else if crate::chart::is_chart_type(et) {
         chart_style(node, &vs, scale)
+    } else if crate::chart::MarkKind::from_element_type(et) == Some(crate::chart::MarkKind::Marker) {
+        // Only a `Marker` under a chart has a Taffy node at all (see
+        // `build_subtree`), and it must stay the out-of-flow, content-sized
+        // box the chart pins to a data point. Falling through to the
+        // generic container style on a restyle put it back in flow, and
+        // every marker drifted to the top of its chart.
+        marker_style(node, &vs, scale)
     } else if SCRUBBER_TYPES.iter().any(|t| t.eq_ignore_ascii_case(et)) {
         scrubber_style(node, &vs, scale)
     } else if TEXT_INPUT_TYPES.iter().any(|t| t.eq_ignore_ascii_case(et)) {
@@ -8200,7 +8219,7 @@ fn refresh_transformed_clips(
 }
 
 /// Axis-aligned bounds of `rect` after `m` — exact for a translation.
-fn transformed_bounds(m: &Affine2, rect: Rect) -> Rect {
+pub(crate) fn transformed_bounds(m: &Affine2, rect: Rect) -> Rect {
     let corners = [
         m.apply(rect.x, rect.y),
         m.apply(rect.x + rect.w, rect.y),

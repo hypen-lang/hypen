@@ -1177,3 +1177,57 @@ fn named_effect_arguments_from_engine_patches() {
         assert_eq!(glow.color, parse_color("#d6fc74").unwrap());
     }
 }
+
+#[test]
+fn a_marker_is_only_as_big_as_its_content_so_every_anchor_lands_on_its_point() {
+    let mut tree = Tree::new();
+    tree.apply(&create_patch(
+        "c",
+        "Chart",
+        &[("x", json!([0, 10])), ("y", json!([0, 10])), ("height.0", json!(300))],
+    ));
+    tree.apply(&insert_patch("root", "c"));
+    tree.apply(&create_patch(
+        "m",
+        "Marker",
+        &[("x", json!(5)), ("y", json!(5)), ("anchor", json!("center"))],
+    ));
+    tree.apply(&insert_patch("c", "m"));
+    tree.apply(&create_patch("t", "Text", &[("0", json!("node"))]));
+    tree.apply(&insert_patch("m", "t"));
+
+    let pass = compute(&tree);
+    let ItemKind::Chart(scene) = &item(&pass, "c").kind else {
+        panic!("expected a chart item");
+    };
+    let place = scene.marker("m").expect("placed marker");
+    let marker = item(&pass, "m");
+    let text = item(&pass, "t");
+    assert!(marker.rect.h <= text.rect.h + 0.01, "the box does not stretch to the chart: {:?}", marker.rect);
+    assert!(
+        (marker.rect.y + marker.rect.h * 0.5 - place.y).abs() < 0.01
+            && (marker.rect.x + marker.rect.w * 0.5 - place.x).abs() < 0.01,
+        "a centred marker is centred on its point"
+    );
+
+    // The same after every style is rebuilt (a viewport change): the marker
+    // must not fall back to an ordinary in-flow box.
+    let mut state = crate::layout::TaffyState::new();
+    let mut text_engine = TextEngine::new();
+    let scrolls = std::collections::HashMap::new();
+    let first = LayoutPass::compute_with_state(&mut state, &tree, &mut text_engine, (800, 600), 1.0, 0.0, &scrolls, 1);
+    let resized = LayoutPass::compute_with_state(&mut state, &tree, &mut text_engine, (900, 600), 1.0, 0.0, &scrolls, 1);
+    for pass in [&first, &resized] {
+        let ItemKind::Chart(scene) = &item(pass, "c").kind else {
+            panic!("expected a chart item");
+        };
+        let place = scene.marker("m").expect("placed marker");
+        let marker = item(pass, "m");
+        assert!(
+            (marker.rect.y + marker.rect.h * 0.5 - place.y).abs() < 0.01,
+            "still centred on its point after a restyle: {:?} vs y {}",
+            marker.rect,
+            place.y
+        );
+    }
+}

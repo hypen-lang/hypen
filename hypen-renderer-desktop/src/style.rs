@@ -2543,6 +2543,11 @@ pub struct ParsedBackground {
     /// `url(…), linear-gradient(…)` and `linear-gradient(…), url(…)`
     /// stack in opposite orders.
     pub layers: Vec<BackgroundLayer>,
+    /// `background-size: <w> <h>` in logical px: gradient layers repeat
+    /// in tiles of this size from the box's top-left (CSS
+    /// `background-repeat: repeat`, the default) — a dotted or lined
+    /// grid. `None` = one layer stretched over the whole box.
+    pub tile: Option<(f32, f32)>,
 }
 
 impl ParsedBackground {
@@ -2618,6 +2623,40 @@ pub fn parse_background_value(value: &str) -> Option<ParsedBackground> {
 /// Returns `None` for the common solid-colour node so the painter's
 /// existing fast paths are undisturbed.
 pub fn prop_background_layers(node: &Node) -> Option<ParsedBackground> {
+    let mut parsed = prop_background_layers_untiled(node)?;
+    if parsed.tile.is_none() {
+        parsed.tile = prop_background_tile(node);
+    }
+    Some(parsed)
+}
+
+/// `backgroundSize` as a tile: `"24px 24px"`, `"24px"` or a bare number
+/// (both axes). Keywords and percentages (`cover`, `100%`) are not tiles.
+fn prop_background_tile(node: &Node) -> Option<(f32, f32)> {
+    let px = |token: &str| -> Option<f32> {
+        let t = token.trim();
+        t.strip_suffix("px").unwrap_or(t).trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 1.0)
+    };
+    if let Some(n) = node
+        .props
+        .get("backgroundSize.0")
+        .or_else(|| node.props.get("backgroundSize"))
+        .and_then(serde_json::Value::as_f64)
+    {
+        let n = n as f32;
+        return (n.is_finite() && n >= 1.0).then_some((n, n));
+    }
+    let raw = prop_str(node, "backgroundSize")?;
+    let mut parts = raw.split_whitespace();
+    let w = px(parts.next()?)?;
+    let h = match parts.next() {
+        Some(t) => px(t)?,
+        None => w,
+    };
+    Some((w, h))
+}
+
+fn prop_background_layers_untiled(node: &Node) -> Option<ParsedBackground> {
     if let Some(raw) = prop_str(node, "background") {
         if let Some(parsed) = parse_background_value(raw) {
             return Some(parsed);
@@ -2628,6 +2667,7 @@ pub fn prop_background_layers(node: &Node) -> Option<ParsedBackground> {
             return Some(ParsedBackground {
                 color: None,
                 layers: vec![BackgroundLayer::Radial(g)],
+                tile: prop_background_tile(node),
             });
         }
     }

@@ -1547,6 +1547,28 @@ impl DesktopDnd {
             return false; // one cursor, one drag (also: a hold is not interruptible)
         }
         let (px, py) = (x as f32, y as f32);
+        // A source lifts only from a press that lands in its own subtree —
+        // the DOM's event targeting. Geometry alone is not enough: a
+        // draggable backdrop (a pannable canvas) lies under everything
+        // drawn on it, and a press on a card over it must not drag the
+        // backdrop. So the topmost item under the pointer decides: only
+        // it and its ancestors can be the source.
+        let topmost = layout
+            .items
+            .iter()
+            .rev()
+            .find(|item| item.hit_contains(px, py))
+            .map(|item| item.node_id.as_str());
+        let under_pointer = |id: &str| -> bool {
+            let mut cur = topmost;
+            while let Some(c) = cur {
+                if c == id {
+                    return true;
+                }
+                cur = tree.parent_of(c);
+            }
+            false
+        };
         let mut best: Option<String> = None;
         for item in layout.items.iter() {
             let Some(node) = self.nodes.get(&item.node_id) else {
@@ -1555,7 +1577,7 @@ impl DesktopDnd {
             if node.source.is_none() || !node.source_enabled {
                 continue;
             }
-            if item.hit_contains(px, py) {
+            if item.hit_contains(px, py) && under_pointer(&item.node_id) {
                 best = Some(item.node_id.clone());
             }
         }

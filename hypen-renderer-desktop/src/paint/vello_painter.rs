@@ -999,15 +999,54 @@ impl VelloPainter {
                     crate::style::BackgroundLayer::Linear(grad) => {
                         fill_gradient_rect(&mut self.scene, item.rect, grad, radius);
                     }
-                    crate::style::BackgroundLayer::Radial(grad) => {
-                        fill_radial_gradient_rect(
-                            &mut self.scene,
-                            item.rect,
-                            grad,
-                            radius,
-                            scale_factor,
-                        );
-                    }
+                    crate::style::BackgroundLayer::Radial(grad) => match pb.tile {
+                        // `background-size` tiles: the gradient repeats
+                        // from the box's top-left (a dot grid). Only the
+                        // tiles inside the item's clip are encoded.
+                        Some((tw, th)) => {
+                            let (tw, th) = (tw * scale_factor, th * scale_factor);
+                            // The clip is in viewport space; the tiles are
+                            // laid out in the item's own (untransformed)
+                            // space — a panned canvas — so bring the clip
+                            // back through the item's transform first.
+                            let seen = match (item.clip_to, item.transform.inverse()) {
+                                (Some(clip), Some(inv)) => item
+                                    .rect
+                                    .intersection(crate::layout::transformed_bounds(&inv, clip)),
+                                _ => item.rect,
+                            };
+                            if tw >= 1.0 && th >= 1.0 && seen.w > 0.0 && seen.h > 0.0 {
+                                let first_col = ((seen.x - item.rect.x) / tw).floor().max(0.0) as i64;
+                                let first_row = ((seen.y - item.rect.y) / th).floor().max(0.0) as i64;
+                                let last_col = ((seen.x + seen.w - item.rect.x) / tw).ceil() as i64;
+                                let last_row = ((seen.y + seen.h - item.rect.y) / th).ceil() as i64;
+                                // A runaway tile count (1px tiles on a huge
+                                // box) is not worth encoding.
+                                if (last_col - first_col) * (last_row - first_row) <= 40_000 {
+                                    for row in first_row..last_row {
+                                        for col in first_col..last_col {
+                                            let tile = LayoutRect {
+                                                x: item.rect.x + col as f32 * tw,
+                                                y: item.rect.y + row as f32 * th,
+                                                w: tw,
+                                                h: th,
+                                            };
+                                            fill_radial_gradient_rect(&mut self.scene, tile, grad, 0.0, scale_factor);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        None => {
+                            fill_radial_gradient_rect(
+                                &mut self.scene,
+                                item.rect,
+                                grad,
+                                radius,
+                                scale_factor,
+                            );
+                        }
+                    },
                 }
             }
             // A `.linearGradient()` applicator or Tailwind
@@ -3512,6 +3551,23 @@ mod tests {
         assert_eq!(painter.subtree_cache_len(), 2);
         painter.build_scene(&layout, (800, 600), 1.0, 0.0);
         assert_eq!(painter.subtree_cache_hits(), 2);
+    }
+
+    #[test]
+    fn background_size_reads_as_a_tile() {
+        use serde_json::json;
+        let node = |size: serde_json::Value| {
+            let mut tree = crate::tree::Tree::new();
+            let mut props = indexmap::IndexMap::new();
+            props.insert("backgroundImage.0".to_string(), json!("radial-gradient(1.5px at 50% 50%, #808080 0%, #808080 60%, transparent 100%)"));
+            props.insert("backgroundSize.0".to_string(), size);
+            tree.apply(&hypen_engine::Patch::Create { id: "n".into(), element_type: "Column".into(), props: std::sync::Arc::new(props), semantics: None });
+            crate::style::prop_background_layers(tree.get("n").unwrap()).and_then(|b| b.tile)
+        };
+        assert_eq!(node(json!("24px 24px")), Some((24.0, 24.0)));
+        assert_eq!(node(json!("20px")), Some((20.0, 20.0)));
+        assert_eq!(node(json!(16)), Some((16.0, 16.0)));
+        assert_eq!(node(json!("cover")), None);
     }
 
     #[test]
