@@ -8082,8 +8082,20 @@ pub(crate) fn compute_item_transforms_gated(
     has_transform: bool,
 ) {
     if !has_transform {
+        // A pass that carried transforms may have moved clips with
+        // their owners (below); put those back where layout left them.
+        let mut had_transform = false;
         for it in items.iter_mut() {
+            had_transform |= !it.transform.is_identity();
             it.transform = Affine2::IDENTITY;
+        }
+        if had_transform {
+            let rects: HashMap<String, Rect> = items
+                .iter()
+                .map(|it| (it.node_id.clone(), it.rect))
+                .collect();
+            let mut memo = HashMap::new();
+            refresh_transformed_clips(tree, items, viewport, scale, &rects, &mut memo);
         }
         return;
     }
@@ -8098,6 +8110,111 @@ pub(crate) fn compute_item_transforms_gated(
     for it in items.iter_mut() {
         it.transform = cumulative_transform(tree, &it.node_id, viewport, scale, &rects, &mut memo);
     }
+    refresh_transformed_clips(tree, items, viewport, scale, &rects, &mut memo);
+}
+
+/// Rebuild every item's effective clip so that a clipping ancestor's box
+/// is taken where its cumulative transform PAINTS it, not where layout
+/// placed it. `emit_items` intersects untransformed ancestor rects, which
+/// is right only while no clipping ancestor is transformed: a dragged or
+/// pinned card with `overflow: hidden` moved its own background by the
+/// drag offset while its contents stayed clipped to the spot the card had
+/// left, so only the part outside any clip (its header) seemed to move.
+///
+/// The clip is recomputed from the ancestors' rects each run rather than
+/// shifted in place, so repeated refreshes (`refresh_transforms`) are
+/// idempotent. A rotated or scaled clipper contributes its bounding box,
+/// since one `LayoutItem` carries a single axis-aligned clip.
+fn refresh_transformed_clips(
+    tree: &Tree,
+    items: &mut [LayoutItem],
+    viewport: Viewport,
+    scale: f32,
+    rects: &HashMap<String, Rect>,
+    transforms: &mut HashMap<String, Affine2>,
+) {
+    #[allow(clippy::too_many_arguments)]
+    fn chain(
+        tree: &Tree,
+        id: &str,
+        viewport: Viewport,
+        scale: f32,
+        rects: &HashMap<String, Rect>,
+        transforms: &mut HashMap<String, Affine2>,
+        memo: &mut HashMap<String, Option<(Rect, f32)>>,
+    ) -> Option<(Rect, f32)> {
+        if id == ROOT_ID {
+            return None;
+        }
+        if let Some(clip) = memo.get(id) {
+            return *clip;
+        }
+        let mut clip = match tree.parent_of(id) {
+            Some(parent) => {
+                let parent = parent.to_string();
+                chain(tree, &parent, viewport, scale, rects, transforms, memo)
+            }
+            None => None,
+        };
+        if let (Some(node), Some(&rect)) = (tree.get(id), rects.get(id)) {
+            if is_scrollable_node(node, viewport) || clips_overflow_node(node, viewport) {
+                let m = cumulative_transform(tree, id, viewport, scale, rects, transforms);
+                let painted = if m.is_identity() {
+                    rect
+                } else {
+                    transformed_bounds(&m, rect)
+                };
+                let radius = crate::style::border_at(node, viewport).radius * scale;
+                clip = Some(match clip {
+                    None => (painted, radius),
+                    Some((outer, outer_radius)) => {
+                        intersect_clip_rects(outer, outer_radius, painted, radius)
+                    }
+                });
+            }
+        }
+        memo.insert(id.to_string(), clip);
+        clip
+    }
+
+    let mut memo: HashMap<String, Option<(Rect, f32)>> = HashMap::new();
+    for it in items.iter_mut() {
+        let clip = match tree.parent_of(&it.node_id) {
+            Some(parent) => {
+                let parent = parent.to_string();
+                chain(tree, &parent, viewport, scale, rects, transforms, &mut memo)
+            }
+            None => None,
+        };
+        match clip {
+            Some((rect, radius)) => {
+                it.clip_to = Some(rect);
+                it.clip_radius = radius;
+            }
+            None => {
+                it.clip_to = None;
+                it.clip_radius = 0.0;
+            }
+        }
+    }
+}
+
+/// Axis-aligned bounds of `rect` after `m` — exact for a translation.
+fn transformed_bounds(m: &Affine2, rect: Rect) -> Rect {
+    let corners = [
+        m.apply(rect.x, rect.y),
+        m.apply(rect.x + rect.w, rect.y),
+        m.apply(rect.x, rect.y + rect.h),
+        m.apply(rect.x + rect.w, rect.y + rect.h),
+    ];
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (x, y) in corners {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
 /// Scrollable container detection. Marks the container as scrollable

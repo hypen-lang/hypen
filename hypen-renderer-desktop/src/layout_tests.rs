@@ -8749,3 +8749,45 @@ fn button_under_stretching_parent_stays_content_width() {
         "button stretched: {btn:?} in {stack:?}"
     );
 }
+
+#[test]
+fn a_translated_clipping_container_carries_its_clip_with_it() {
+    // A dragged or pinned card: `overflow: hidden` plus a translate. Its
+    // contents must be clipped where the card is painted, not where
+    // layout placed it — otherwise they vanish as soon as it moves.
+    let mut tree = Tree::new();
+    tree.apply(&create_patch(
+        "card",
+        "Column",
+        &[
+            ("width.0", json!(200.0)),
+            ("height.0", json!(100.0)),
+            ("overflow.0", json!("hidden")),
+            ("translateX.0", json!(300.0)),
+            ("translateY.0", json!(40.0)),
+        ],
+    ));
+    tree.apply(&insert_patch("root", "card"));
+    tree.apply(&create_patch(
+        "btn",
+        "Button",
+        &[("action", json!("@actions.n")), ("width.0", json!(80.0)), ("height.0", json!(20.0))],
+    ));
+    tree.apply(&insert_patch("card", "btn"));
+
+    let mut text = TextEngine::new();
+    let mut pass = LayoutPass::compute(&tree, &mut text, (800, 600), 1.0);
+    let check = |pass: &LayoutPass| {
+        let card = find_item(pass, "card").rect;
+        let btn = find_item(pass, "btn");
+        let clip = btn.clip_to.expect("contents are clipped to the card");
+        assert_eq!((clip.x, clip.y), (card.x + 300.0, card.y + 40.0));
+        assert_eq!((clip.w, clip.h), (card.w, card.h));
+        let (x, y) = (btn.rect.x + 300.0 + 10.0, btn.rect.y + 40.0 + 10.0);
+        assert!(btn.hit_contains(x, y), "the moved button is hit where it is painted");
+    };
+    check(&pass);
+    // Refreshing transforms in place must not move the clip again.
+    pass.refresh_transforms(&tree, crate::layout::Viewport::new(800.0, 600.0), 1.0);
+    check(&pass);
+}
