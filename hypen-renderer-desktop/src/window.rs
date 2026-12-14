@@ -395,6 +395,11 @@ pub struct App {
     layout: Option<LayoutPass>,
     cursor: PhysicalPosition<f64>,
     hovered: Option<String>,
+    /// Non-actionable items under the pointer that declare a `:hover` style
+    /// (`.backgroundColor({hover: …})` on a Row, say). CSS's rule: an element
+    /// is hovered when the pointer is over it or anything inside it — so this
+    /// is the topmost item under the pointer and its styled ancestors.
+    hover_styled: Vec<String>,
     /// Renderer node id of the topmost element under the cursor with
     /// an `.onHover(...)` applicator. Kept separate from `hovered`
     /// because hover-action subjects can be any element type (Row,
@@ -688,6 +693,7 @@ impl App {
             layout: None,
             cursor: PhysicalPosition::new(0.0, 0.0),
             hovered: None,
+            hover_styled: Vec::new(),
             hover_subject: None,
             chart_move_subject: None,
             chart_move_at: None,
@@ -1267,6 +1273,16 @@ impl App {
     ///   here and never dispatched.
     pub fn set_chromeless(&mut self, on: bool) {
         self.chromeless = on;
+    }
+
+    /// The items a pointer at this point hovers that carry a hover style of
+    /// their own: the topmost item there, and its ancestors. Actionables
+    /// that are the click target are tracked separately in `hovered`.
+    pub(crate) fn hover_styled_at(&self, x: f32, y: f32) -> Vec<String> {
+        match self.layout.as_ref() {
+            Some(layout) => hover_styled_ids(&self.tree, layout, x, y, &|id| self.exit_excluded(id)),
+            None => Vec::new(),
+        }
     }
 
     /// True when the point is inside a `.windowDrag(true)` region.
@@ -1953,6 +1969,7 @@ impl App {
         if let Some(id) = self.hovered.clone() {
             hovered_set.insert(id);
         }
+        hovered_set.extend(self.hover_styled.iter().cloned());
         let mut pressed_set: HashSet<String> = HashSet::new();
         if let Some(id) = self.pressed.clone() {
             pressed_set.insert(id);
@@ -3059,6 +3076,34 @@ pub(crate) use input_impl::focused_dispatch;
 #[path = "window_video.rs"]
 pub(crate) mod window_video;
 
+/// The items a pointer at `(x, y)` hovers that declare a state style of
+/// their own: the topmost item there and its ancestors, innermost first.
+/// These are painted hovered (colour variants); a hover variant that
+/// changes layout still only applies to the actionable under the pointer.
+pub(crate) fn hover_styled_ids(
+    tree: &Tree,
+    layout: &LayoutPass,
+    x: f32,
+    y: f32,
+    excluded: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    let Some(top) = layout.hit_where(x, y, &|id| !excluded(id)) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut current = Some(top.node_id.as_str());
+    while let Some(id) = current {
+        if layout
+            .item_by_id(id)
+            .is_some_and(|item| !item.state_variants.is_empty())
+        {
+            found.push(id.to_string());
+        }
+        current = tree.parent_of(id);
+    }
+    found
+}
+
 impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -3427,6 +3472,20 @@ impl ApplicationHandler<AppEvent> for App {
                 if let Some(window) = self.window.as_ref() {
                     window.set_cursor(cursor_icon_for_targets(new_hover.is_some(), editable_hover));
                 }
+                // Hover styles on anything else under the pointer (see
+                // `hover_styled`): repaint what entered or left.
+                let styled = self.hover_styled_at(px, py);
+                if styled != self.hover_styled {
+                    let old = std::mem::replace(&mut self.hover_styled, styled);
+                    for id in old.iter().chain(self.hover_styled.clone().iter()) {
+                        if let Some(r) = self.item_damage_rect(id) {
+                            self.damage.add_region(r);
+                        }
+                    }
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                    }
+                }
                 if new_hover != self.hovered {
                     let prev = self.hovered.clone();
                     self.mark_interaction_damage(prev.as_deref(), new_hover.as_deref());
@@ -3449,6 +3508,14 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CursorLeft { .. } => {
                 if let Some(window) = self.window.as_ref() {
                     window.set_cursor(CursorIcon::Default);
+                }
+                for id in std::mem::take(&mut self.hover_styled) {
+                    if let Some(r) = self.item_damage_rect(&id) {
+                        self.damage.add_region(r);
+                    }
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                    }
                 }
                 let prev = self.hovered.take();
                 if let Some(id) = prev.as_deref() {

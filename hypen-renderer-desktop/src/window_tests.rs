@@ -3626,6 +3626,50 @@ mod multi_module_routing {
     }
 
     #[test]
+    fn a_plain_container_with_a_hover_style_is_hovered_with_its_ancestors() {
+        let mut engine = hypen_engine::Engine::new();
+        engine.set_module(ModuleInstance::new(Module::new("App"), json!({})));
+        let collected: Arc<Mutex<Vec<Patch>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = collected.clone();
+        engine.set_render_callback(move |patches| {
+            sink.lock().unwrap().extend(patches.iter().cloned());
+        });
+        // A card whose header (a Row, not a button) lights up on hover, and
+        // which itself has a hover border; a sibling with no hover style.
+        let ast = hypen_parser::parse_component(
+            r##"Column {
+                Column {
+                    Row { Text("header") }
+                        .width(200).height(40)
+                        .backgroundColor({default: "transparent", hover: "#333333"})
+                    Row { Text("body") }.width(200).height(100).backgroundColor("#111111")
+                }.borderColor({default: "#222222", hover: "#888888"})
+                Row { Text("plain") }.width(200).height(40).backgroundColor("#111111")
+            }"##,
+        )
+        .expect("parse");
+        engine.render_ir_node(&hypen_engine::ast_to_ir_node(&ast));
+        let raw = std::mem::take(&mut *collected.lock().unwrap());
+        let mut tree = Tree::new();
+        tree.apply_batch(&hypen_engine::TemplateExpander::new().expand(raw));
+        let mut text = TextEngine::new();
+        let pass = LayoutPass::compute(&tree, &mut text, (800, 600), 1.0);
+        let styled = |x: f32, y: f32| crate::window::hover_styled_ids(&tree, &pass, x, y, &|_| false);
+
+        // Over the header: the header and the card around it, innermost first.
+        let over_header = styled(50.0, 20.0);
+        assert_eq!(over_header.len(), 2, "{over_header:?}");
+        let header = pass.item_by_id(&over_header[0]).expect("header item");
+        let card = pass.item_by_id(&over_header[1]).expect("card item");
+        assert!(header.rect.h < card.rect.h, "the header row comes first, then the card around it");
+        // Over the body: only the card (the body row has no hover style).
+        assert_eq!(styled(50.0, 90.0), vec![over_header[1].clone()]);
+        // Over the unstyled sibling, and off everything: nothing.
+        assert!(styled(50.0, 160.0).is_empty());
+        assert!(styled(700.0, 500.0).is_empty());
+    }
+
+    #[test]
     fn on_key_resolves_the_action_and_its_key_for_an_input() {
         let mut engine = hypen_engine::Engine::new();
         engine.set_module(ModuleInstance::new(Module::new("App"), json!({"q": ""})));
