@@ -8044,8 +8044,15 @@ fn node_local_transform(
     if tx == 0.0 && ty == 0.0 && s == 1.0 && rot == 0.0 {
         return Affine2::IDENTITY;
     }
-    let cx = rect.x + rect.w * 0.5;
-    let cy = rect.y + rect.h * 0.5;
+    // The origin of scale / rotate: the centre, unless `transformOriginX` /
+    // `transformOriginY` (fractions of the box, 0 = left / top) say otherwise.
+    let origin = |key: &str| {
+        transform_f32(node, key, viewport)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.5)
+    };
+    let cx = rect.x + rect.w * origin("transformOriginX");
+    let cy = rect.y + rect.h * origin("transformOriginY");
     Affine2::translate(tx, ty)
         .mul(&Affine2::translate(cx, cy))
         .mul(&Affine2::scale(s))

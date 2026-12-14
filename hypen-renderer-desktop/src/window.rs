@@ -583,6 +583,11 @@ pub struct App {
     unified_titlebar: bool,
     /// The app draws its own window chrome (see [`App::set_chromeless`]).
     chromeless: bool,
+    /// The window's own background colour (see `DesktopApp::background`).
+    background: Option<[u8; 3]>,
+    /// macOS: the frame to return to while the window is maximised.
+    #[cfg(target_os = "macos")]
+    restore_frame: Option<objc2_foundation::NSRect>,
     /// A custom close button was pressed: exit on the next loop turn.
     exit_requested: bool,
     /// Window / taskbar icon, set via [`App::set_window_icon`] and
@@ -740,6 +745,9 @@ impl App {
             shortcuts: Vec::new(),
             unified_titlebar: false,
             chromeless: false,
+            background: None,
+            #[cfg(target_os = "macos")]
+            restore_frame: None,
             exit_requested: false,
             window_icon: None,
             #[cfg(feature = "dev-overlay")]
@@ -1277,6 +1285,10 @@ impl App {
     /// - its own buttons: `.onClick(@actions.windowClose)`,
     ///   `@actions.windowMinimize`, `@actions.windowMaximize`, performed
     ///   here and never dispatched.
+    pub fn set_background(&mut self, rgb: Option<[u8; 3]>) {
+        self.background = rgb;
+    }
+
     pub fn set_chromeless(&mut self, on: bool) {
         self.chromeless = on;
     }
@@ -1310,6 +1322,59 @@ impl App {
 
     /// Perform a window-control action named by a custom button. Returns
     /// false for any other action (which is then dispatched as usual).
+    /// Dispatch a pointer gesture (`onWheel` / `onPinch`) to the nearest
+    /// ancestor of the topmost item under the pointer that listens for it.
+    /// A wheel stops at a scroller that still has somewhere to go: that
+    /// scroller is nearer the pointer, so the gesture is its own. The
+    /// payload gains `x` / `y`, the pointer in the listener's box (logical px).
+    fn dispatch_gesture(&mut self, event: &str, mut payload: serde_json::Value) -> bool {
+        let Some(layout) = self.layout.as_ref() else {
+            return false;
+        };
+        let (px, py) = (self.cursor.x as f32, self.cursor.y as f32);
+        let Some(top) = layout.items.iter().rev().find(|it| it.hit_contains(px, py)) else {
+            return false;
+        };
+        let scale = self.window.as_ref().map(|w| w.scale_factor() as f32).unwrap_or(1.0).max(0.0001);
+        let mut cur = Some(top.node_id.as_str());
+        while let Some(id) = cur {
+            if id == crate::tree::ROOT_ID {
+                break;
+            }
+            let item = layout.item_by_id(id);
+            if event == "onWheel" {
+                if let Some((it, meta)) = item.and_then(|it| it.scrollable.map(|m| (it, m))) {
+                    if meta.content_h - it.rect.h > 1.0 {
+                        return false;
+                    }
+                }
+            }
+            if let Some((action, extra)) = self
+                .tree
+                .get(id)
+                .and_then(|n| crate::layout::resolve_named_event_action(n, event))
+            {
+                if let Some(obj) = payload.as_object_mut() {
+                    if let Some(it) = item {
+                        let r = it.visual_rect();
+                        obj.insert("x".into(), json!((px - r.x) / scale));
+                        obj.insert("y".into(), json!((py - r.y) / scale));
+                    }
+                    if let serde_json::Value::Object(extra) = extra {
+                        for (k, v) in extra {
+                            obj.entry(k).or_insert(v);
+                        }
+                    }
+                }
+                let id = id.to_string();
+                self.module.dispatch_ui_action(&id, &action, Some(payload));
+                return true;
+            }
+            cur = self.tree.parent_of(id);
+        }
+        false
+    }
+
     pub(crate) fn perform_window_action(&mut self, action: &str) -> bool {
         let Some(window) = self.window.as_ref() else {
             return false;
@@ -1317,6 +1382,9 @@ impl App {
         match action {
             "windowClose" => self.exit_requested = true,
             "windowMinimize" => window.set_minimized(true),
+            #[cfg(target_os = "macos")]
+            "windowMaximize" => crate::macos::toggle_maximize(window, &mut self.restore_frame),
+            #[cfg(not(target_os = "macos"))]
             "windowMaximize" => window.set_maximized(!window.is_maximized()),
             _ => return false,
         }
@@ -3193,7 +3261,12 @@ impl ApplicationHandler<AppEvent> for App {
         let adapter = AkAdapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         self.ak = Some(adapter);
 
-        let gpu = pollster::block_on(Gpu::new(Arc::clone(&window)));
+        let mut gpu = pollster::block_on(Gpu::new(Arc::clone(&window)));
+        if let Some(rgb) = self.background {
+            gpu.set_base_color(rgb);
+            #[cfg(target_os = "macos")]
+            crate::macos::set_window_background(&window, rgb);
+        }
         window.set_visible(true);
 
         // The device host presents its consent / capture / chooser UI and
@@ -3808,7 +3881,32 @@ impl ApplicationHandler<AppEvent> for App {
                     ScrubPointerUp::NoOp => self.handle_click(),
                 }
             }
+            // Trackpad pinch (macOS): `.onPinch(@actions.x)` on the nearest
+            // ancestor of what is under the pointer gets the magnification.
+            WindowEvent::PinchGesture { delta, .. } => {
+                if delta.is_finite() && delta != 0.0 {
+                    self.dispatch_gesture("onPinch", json!({ "scale": 1.0 + delta }));
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } => {
+                // `.onWheel(@actions.x)` takes the wheel / two-finger scroll
+                // when it is nearer the pointer than any scroller that could
+                // still move (a pannable canvas; a list inside it scrolls first).
+                {
+                    let (wx, wy) = match delta {
+                        MouseScrollDelta::LineDelta(x, y) => (-x * 32.0, -y * 32.0),
+                        MouseScrollDelta::PixelDelta(p) => (-p.x as f32, -p.y as f32),
+                    };
+                    let scale = self.window.as_ref().map(|w| w.scale_factor() as f32).unwrap_or(1.0).max(0.0001);
+                    let payload = json!({
+                        "dx": wx / scale,
+                        "dy": wy / scale,
+                        "zoom": self.modifiers.super_key() || self.modifiers.control_key(),
+                    });
+                    if (wx != 0.0 || wy != 0.0) && self.dispatch_gesture("onWheel", payload) {
+                        return;
+                    }
+                }
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, y) => -y * 32.0,
                     MouseScrollDelta::PixelDelta(p) => -p.y as f32,

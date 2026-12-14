@@ -163,6 +163,69 @@ pub fn configure_unified_titlebar(window: &Window) {
 /// window controls (see `DesktopApp::chromeless`). The window stays a
 /// titled, resizable NSWindow — rounded corners, shadow and edge resizing
 /// are kept — it just shows no buttons of its own.
+/// The NSWindow behind a winit window.
+unsafe fn ns_window_of(window: &Window) -> Option<*mut AnyObject> {
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+        return None;
+    };
+    let ns_view: *mut AnyObject = h.ns_view.as_ptr().cast();
+    if ns_view.is_null() {
+        return None;
+    }
+    let ns_window: *mut AnyObject = msg_send![ns_view, window];
+    (!ns_window.is_null()).then_some(ns_window)
+}
+
+/// Paint the window itself (what shows wherever the content has not been
+/// drawn yet — the strip uncovered while the window grows) in the app's
+/// own background colour instead of the system's white.
+pub fn set_window_background(window: &Window, rgb: [u8; 3]) {
+    // Safety: public NSColor / NSWindow API on the live window.
+    unsafe {
+        let Some(ns_window) = ns_window_of(window) else {
+            return;
+        };
+        let (r, g, b) = (rgb[0] as f64 / 255.0, rgb[1] as f64 / 255.0, rgb[2] as f64 / 255.0);
+        let color: *mut AnyObject = msg_send![
+            objc2::class!(NSColor),
+            colorWithSRGBRed: r,
+            green: g,
+            blue: b,
+            alpha: 1.0f64
+        ];
+        if !color.is_null() {
+            let _: () = msg_send![ns_window, setBackgroundColor: color];
+        }
+    }
+}
+
+/// Fill the screen's usable area at once, or go back to the frame the
+/// window had before — the system's own zoom animates the frame, and an
+/// app that draws its own chrome repaints at every step of it. `restore`
+/// holds the frame to return to while the window is maximised.
+pub fn toggle_maximize(window: &Window, restore: &mut Option<objc2_foundation::NSRect>) {
+    // Safety: public NSWindow / NSScreen API on the live window.
+    unsafe {
+        let Some(ns_window) = ns_window_of(window) else {
+            return;
+        };
+        let target = match restore.take() {
+            Some(frame) => frame,
+            None => {
+                let screen: *mut AnyObject = msg_send![ns_window, screen];
+                if screen.is_null() {
+                    return;
+                }
+                let current: objc2_foundation::NSRect = msg_send![ns_window, frame];
+                *restore = Some(current);
+                msg_send![screen, visibleFrame]
+            }
+        };
+        let _: () = msg_send![ns_window, setFrame: target, display: true];
+    }
+}
+
 pub fn hide_window_buttons(window: &Window) {
     let Ok(handle) = window.window_handle() else {
         return;

@@ -2083,3 +2083,83 @@ fn nested_boards_each_take_the_drags_of_their_own_group() {
     assert_eq!(drop[0].payload["path"], json!("panPins.0"));
     assert_eq!(drop[0].payload["x"], json!(-60.0));
 }
+
+#[test]
+fn a_foreign_group_handle_in_a_card_reports_its_travel_and_the_cards_size() {
+    // A resize grip: a draggable of group "size" at the corner of a card on
+    // a board of group "cards". It is nobody's item, so the drag ends with
+    // `onDragEnd`, carrying how far it went and how big the card is.
+    let mut dnd = new_dnd();
+    let mut tree = Tree::new();
+    let pin = json!({ "group": "cards", "xKey": "x", "yKey": "y", "grid": null, "bounds": "free", "units": "px" });
+    feed(
+        &mut dnd,
+        &mut tree,
+        &[
+            create("cards", "Column", vec![("width.0", json!(800)), ("height.0", json!(600)), ("position.0", json!("relative")), ("__dnd.pin", pin), ("bind", json!("pins"))]),
+            insert(ROOT_ID, "cards"),
+            create("card", "Column", vec![("position.0", json!("absolute")), ("left.0", json!(50)), ("top.0", json!(40)), ("width.0", json!(300)), ("height.0", json!(200))]),
+            insert("cards", "card"),
+            create("grip", "Column", vec![
+                ("position.0", json!("absolute")), ("left.0", json!(284)), ("top.0", json!(184)), ("width.0", json!(16)), ("height.0", json!(16)),
+                ("__dnd.key", json!("c1")),
+                ("__dnd.source", json!({ "group": "size", "handle": false, "activation": "auto" })),
+                ("onDragEnd.0", json!("@resized")),
+            ]),
+            insert("card", "grip"),
+        ],
+    );
+    let pass = layout(&tree);
+    let from = visual_center(&pass, "grip");
+    assert!(dnd.pointer_down(&mut tree, &pass, from.0, from.1, 1.0));
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 10.0, from.1);
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 120.0, from.1 + 60.0);
+    assert_eq!(dnd.pointer_up(&mut tree, None), DndPointerUp::Claimed);
+    let out = dnd.take_outcomes();
+    assert_eq!(actions(&out), vec!["resized"]);
+    assert_eq!(out[0].payload["item"], json!("c1"));
+    assert_eq!(out[0].payload["dx"], json!(120.0));
+    assert_eq!(out[0].payload["dy"], json!(60.0));
+    assert_eq!(out[0].payload["within"], json!({ "w": 300.0, "h": 200.0 }));
+    assert!(!dnd.is_active());
+}
+
+#[test]
+fn a_card_on_a_zoomed_board_follows_the_pointer_and_pins_in_board_units() {
+    let mut dnd = new_dnd();
+    let mut tree = Tree::new();
+    let pin = json!({ "group": "cards", "xKey": "x", "yKey": "y", "grid": null, "bounds": "free", "units": "px" });
+    feed(
+        &mut dnd,
+        &mut tree,
+        &[
+            // The surface is zoomed to 80% about its top-left corner.
+            create("surface", "Column", vec![
+                ("width.0", json!(2000)), ("height.0", json!(1500)), ("position.0", json!("relative")),
+                ("scale.0", json!(0.8)), ("transformOriginX.0", json!(0)), ("transformOriginY.0", json!(0)),
+            ]),
+            insert(ROOT_ID, "surface"),
+            create("cards", "Column", vec![("position.0", json!("absolute")), ("left.0", json!(0)), ("top.0", json!(0)), ("width.0", json!(2000)), ("height.0", json!(1500)), ("__dnd.pin", pin), ("bind", json!("pins"))]),
+            insert("surface", "cards"),
+            create("card", "Column", vec![("position.0", json!("absolute")), ("left.0", json!(0)), ("top.0", json!(0)), ("width.0", json!(200)), ("height.0", json!(150)), ("translateX.0", json!(100)), ("translateY.0", json!(50))]),
+            insert("cards", "card"),
+            create("header", "Row", vec![("width.0", json!(200)), ("height.0", json!(40)), ("__dnd.key", json!("c1")), ("__dnd.source", json!({ "group": "cards", "handle": false, "activation": "auto" }))]),
+            insert("card", "header"),
+        ],
+    );
+    let pass = layout(&tree);
+    // The header is painted at 80%: (80..240, 40..72).
+    let from = visual_center(&pass, "header");
+    assert!((from.0 - 160.0).abs() < 1.0 && (from.1 - 56.0).abs() < 1.0, "{from:?}");
+    assert!(dnd.pointer_down(&mut tree, &pass, from.0, from.1, 1.0), "the scaled header is hit");
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 10.0, from.1);
+    dnd.pointer_move(&mut tree, Some(&pass), vp(), from.0 + 80.0, from.1 + 40.0);
+    // 80 screen px is 100 of the board's own.
+    let dx = tree.get("card").and_then(|n| n.props.get(LOCAL_DX_PROP)).and_then(Value::as_f64);
+    assert_eq!(dx, Some(100.0));
+    assert_eq!(dnd.pointer_up(&mut tree, None), DndPointerUp::Claimed);
+    let drop = dnd.take_outcomes();
+    assert_eq!(drop[0].action, PIN_ACTION);
+    assert_eq!(drop[0].payload["x"], json!(200.0));
+    assert_eq!(drop[0].payload["y"], json!(100.0));
+}

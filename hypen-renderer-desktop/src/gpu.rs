@@ -118,6 +118,11 @@ impl Gpu {
         &self.render_ctx.devices[self.surface.dev_id].queue
     }
 
+    /// The colour the surface is cleared to before the app's content.
+    pub fn set_base_color(&mut self, rgb: [u8; 3]) {
+        self.base_color = vello::peniko::Color::from_rgba8(rgb[0], rgb[1], rgb[2], 0xff);
+    }
+
     /// The device, for work done outside a frame (canvas textures).
     pub(crate) fn device_owned(&self) -> wgpu::Device {
         self.device().clone()

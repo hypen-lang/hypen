@@ -564,6 +564,11 @@ struct ActiveDrag {
     /// any transformed ancestor). Pinboard drop geometry (§6.5 / §6.11)
     /// runs in this space: a re-pin of an already-positioned note must
     /// add the note's existing translate, not start over from the slot.
+    /// Scale of the item's surroundings (1 unless an ancestor is scaled).
+    zoom: f32,
+    /// Logical size of the board item the source sits in, when it is not
+    /// that board's own drag (a handle of another group inside a card).
+    within: Option<(f32, f32)>,
     rendered_rect: Rect,
     scale: f32,
     ghost_engaged: bool,
@@ -1682,6 +1687,40 @@ impl DesktopDnd {
                 };
                 (r, r)
             });
+        // How much the item's surroundings are scaled (a zoomed board): the
+        // pointer travels in screen pixels, the item's offset and its pinned
+        // position are in the board's own space.
+        let zoom = tree
+            .parent_of(&item)
+            .and_then(|parent| layout.item_by_id(parent))
+            .map(|it| {
+                let m = it.transform.0;
+                (m[0] * m[3] - m[1] * m[2]).abs().sqrt()
+            })
+            .filter(|k| k.is_finite() && *k > 0.01)
+            .unwrap_or(1.0);
+        // A source that passed over a board of another group (a resize grip
+        // inside a card): remember the size of the board item it sits in.
+        let within = {
+            let mut found = None;
+            let mut cur = tree.parent_of(&source);
+            let mut child = source.as_str();
+            while let Some(parent) = cur {
+                if origin.as_deref() == Some(parent) {
+                    break;
+                }
+                if self.nodes.get(parent).is_some_and(DndNode::is_container) {
+                    found = layout.item_by_id(child).map(|it| {
+                        let s = if scale > 0.0 { scale } else { 1.0 };
+                        (it.rect.w / s, it.rect.h / s)
+                    });
+                    break;
+                }
+                child = parent;
+                cur = tree.parent_of(parent);
+            }
+            found
+        };
         let now = self.now();
         self.drag = Some(ActiveDrag {
             phase: Phase::Pending,
@@ -1702,6 +1741,8 @@ impl DesktopDnd {
             item_rect,
             rendered_rect,
             scale: if scale > 0.0 { scale } else { 1.0 },
+            zoom,
+            within,
             ghost_engaged: false,
             target: None,
             over_node: None,
@@ -1768,7 +1809,7 @@ impl DesktopDnd {
         drag.dx = dx as f32;
         drag.dy = dy as f32;
         drag.last_pointer = Some((x as f32, y as f32, viewport));
-        let (item, gdx, gdy, scale) = (drag.item.clone(), drag.dx, drag.dy, drag.scale);
+        let (item, gdx, gdy, scale) = (drag.item.clone(), drag.dx, drag.dy, drag.scale * drag.zoom);
         write_offset(tree, &item, gdx, gdy, scale);
         self.dirty.transforms = true;
         // A list that changed shape since the last move rebuilds against
@@ -1839,7 +1880,7 @@ impl DesktopDnd {
         drag.press_deadline = None;
         drag.ghost_engaged = true;
         let (source, origin, from) = (drag.source.clone(), drag.origin.clone(), drag.from.clone());
-        let (item, dx, dy, scale) = (drag.item.clone(), drag.dx, drag.dy, drag.scale);
+        let (item, dx, dy, scale) = (drag.item.clone(), drag.dx, drag.dy, drag.scale * drag.zoom);
         write_offset(tree, &item, dx, dy, scale);
         self.dirty.transforms = true;
         self.apply_pose(tree, &source, LABEL_LIFTED);
@@ -2118,6 +2159,16 @@ impl DesktopDnd {
         }
         out.insert("from".into(), drag.from.to_json());
         out.insert("to".into(), to.to_json());
+        // A handle of another group inside a board item (a resize grip in a
+        // card): how far it was dragged, in the logical units of its own
+        // surroundings (a zoomed board's pixels, not the screen's), and the
+        // size of the item it sits in. Everything else keeps the §4.2 payload.
+        if let Some((w, h)) = drag.within {
+            let unit = (drag.scale * drag.zoom).max(0.0001);
+            out.insert("dx".into(), json!(round3((drag.dx / unit) as f64)));
+            out.insert("dy".into(), json!(round3((drag.dy / unit) as f64)));
+            out.insert("within".into(), json!({ "w": round3(w as f64), "h": round3(h as f64) }));
+        }
         out
     }
 
@@ -2254,7 +2305,7 @@ impl DesktopDnd {
                 };
                 let (item_rect, dx, dy, scale, item) = {
                     let d = self.drag.as_ref().expect("holding");
-                    (d.rendered_rect, d.dx, d.dy, d.scale, d.item.clone())
+                    (d.rendered_rect, d.dx, d.dy, d.scale * d.zoom, d.item.clone())
                 };
                 let s = scale as f64;
                 // Source RENDERED top-left (layout rect under the item's own

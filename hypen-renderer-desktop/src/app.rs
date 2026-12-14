@@ -28,6 +28,7 @@ pub struct DesktopApp {
     shortcuts: Vec<crate::window::ShortcutBinding>,
     unified_titlebar: bool,
     chromeless: bool,
+    background: Option<[u8; 3]>,
     reduced_motion: Option<bool>,
     window_icon: Option<winit::window::Icon>,
     fonts: Vec<Vec<u8>>,
@@ -47,6 +48,7 @@ impl DesktopApp {
             shortcuts: Vec::new(),
             unified_titlebar: false,
             chromeless: false,
+            background: None,
             reduced_motion: None,
             window_icon: None,
             fonts: Vec::new(),
@@ -164,6 +166,14 @@ impl DesktopApp {
     /// it is undecorated and resizes from a 6px band at its edges.
     pub fn chromeless(mut self, on: bool) -> Self {
         self.chromeless = on;
+        self
+    }
+
+    /// The window's own background: what the surface is cleared to and what
+    /// shows where content has not been drawn yet (while the window grows).
+    /// Set it to the app's background colour; the default is near-white.
+    pub fn background(mut self, r: u8, g: u8, b: u8) -> Self {
+        self.background = Some([r, g, b]);
         self
     }
 
@@ -400,6 +410,7 @@ impl DesktopApp {
         app.set_shortcuts(self.shortcuts.clone());
         app.set_unified_titlebar(self.unified_titlebar);
         app.set_chromeless(self.chromeless);
+        app.set_background(self.background);
         app.set_window_icon(self.window_icon.clone());
         app.set_fonts(self.fonts, self.default_font.as_deref());
         app.set_safe_area_insets(self.safe_area_insets);
