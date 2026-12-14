@@ -1367,6 +1367,7 @@ impl App {
                     }
                 }
                 let id = id.to_string();
+                log::debug!(target: "hypen_wheel", "{event} at ({px:.0},{py:.0}) -> action {action} on {id}");
                 self.module.dispatch_ui_action(&id, &action, Some(payload));
                 return true;
             }
@@ -3931,6 +3932,7 @@ impl ApplicationHandler<AppEvent> for App {
                             self.animator.is_exit_excluded(&self.tree, id)
                         })
                     });
+                    log::debug!(target: "hypen_wheel", "wheel dy={dy:.1} at ({cx:.0},{cy:.0}) -> {route:?}");
                     let mut container_damage: Option<crate::layout::Rect> = None;
                     let mut full_damage = false;
                     match route {
