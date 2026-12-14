@@ -133,6 +133,9 @@ pub struct VelloPainter {
     /// every item individually (the drag frame invalidates the fragment
     /// cache anyway) with the raised ids deferred to a final pass.
     raised: std::collections::HashSet<String>,
+    /// The image standing for each `GpuCanvas`, by node id (see
+    /// [`crate::gpu_canvas`]): Vello substitutes the canvas's texture.
+    gpu_images: std::collections::HashMap<String, vello::peniko::ImageData>,
     /// Hit / miss telemetry for tests and ad-hoc profiling. Reset by
     /// `invalidate_subtree_cache`. Not used in production logic.
     #[cfg(test)]
@@ -190,6 +193,7 @@ impl VelloPainter {
             dev_overlay: None,
             device_overlay: None,
             raised: std::collections::HashSet::new(),
+            gpu_images: std::collections::HashMap::new(),
             #[cfg(test)]
             subtree_cache_hits: 0,
             #[cfg(test)]
@@ -254,6 +258,11 @@ impl VelloPainter {
     /// ghost subtree). Pass an empty set when no drag is lifted.
     pub fn set_raised(&mut self, ids: std::collections::HashSet<String>) {
         self.raised = ids;
+    }
+
+    /// Replace the images the painter draws for `GpuCanvas` nodes.
+    pub fn set_gpu_images(&mut self, images: std::collections::HashMap<String, vello::peniko::ImageData>) {
+        self.gpu_images = images;
     }
 
     pub fn interaction_mut(&mut self) -> &mut InteractionState {
@@ -2085,6 +2094,38 @@ impl VelloPainter {
             return;
         };
         let _ = (rect.w, rect.h, fit, radius); // size/fit/radius feed the transform, not the key.
+
+        // A GpuCanvas: the image is a stand-in whose pixels Vello takes from
+        // the canvas's texture. Never cached here — it is replaced whenever
+        // the canvas is resized.
+        if let Some(id) = src.strip_prefix(crate::gpu_canvas::SRC_PREFIX) {
+            let Some(img) = self.gpu_images.get(id).cloned() else {
+                return;
+            };
+            if img.width == 0 || img.height == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+                return;
+            }
+            let transform = Affine::translate((rect.x as f64, rect.y as f64)).pre_scale_non_uniform(
+                rect.w as f64 / img.width as f64,
+                rect.h as f64 / img.height as f64,
+            );
+            let clipped = radius > 0.0;
+            if clipped {
+                let r = rounded_rect_path(rect, radius);
+                self.scene.push_layer(
+                    vello::peniko::Fill::NonZero,
+                    vello::peniko::BlendMode::default(),
+                    1.0,
+                    Affine::IDENTITY,
+                    &r,
+                );
+            }
+            self.scene.draw_image(&img, transform);
+            if clipped {
+                self.scene.pop_layer();
+            }
+            return;
+        }
 
         if !self.image_cache.contains_key(src) {
             // Load source via the existing async cache (HTTP / local

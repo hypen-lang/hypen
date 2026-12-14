@@ -31,6 +31,7 @@ pub(crate) mod dev_overlay;
 pub mod device;
 pub mod dnd;
 pub mod gpu;
+pub mod gpu_canvas;
 pub(crate) mod ime;
 pub mod layout;
 #[cfg(target_os = "macos")]

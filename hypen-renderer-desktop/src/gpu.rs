@@ -118,6 +118,23 @@ impl Gpu {
         &self.render_ctx.devices[self.surface.dev_id].queue
     }
 
+    /// The device, for work done outside a frame (canvas textures).
+    pub(crate) fn device_owned(&self) -> wgpu::Device {
+        self.device().clone()
+    }
+
+    /// Run every `GpuCanvas` shader into its texture, ready for the scene
+    /// that draws them to be presented.
+    pub(crate) fn render_canvases(
+        &mut self,
+        canvases: &mut crate::gpu_canvas::GpuCanvases,
+        specs: &[crate::gpu_canvas::CanvasSpec],
+        pointer: crate::gpu_canvas::Pointer,
+    ) {
+        let handle = &self.render_ctx.devices[self.surface.dev_id];
+        canvases.render(&handle.device, &handle.queue, &mut self.renderer, specs, pointer);
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) {
         if w == 0 || h == 0 {
             return;

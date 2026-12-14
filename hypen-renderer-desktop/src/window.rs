@@ -374,6 +374,10 @@ pub struct App {
     /// tick, and its dispatches (reserved writes + `.on*` events) drain
     /// into `module.dispatch_action`. See [`DesktopDnd`].
     dnd: DesktopDnd,
+    /// Shader-drawn `GpuCanvas` rectangles (see [`crate::gpu_canvas`]).
+    gpu_canvases: crate::gpu_canvas::GpuCanvases,
+    /// Left mouse button is down — handed to canvas shaders as `frame.pressed`.
+    pointer_down: bool,
     /// The idle loop is polling the OS cursor for a live OS file hover
     /// (`ControlFlow::WaitUntil`); restored to `Wait` when it ends.
     file_hover_polling: bool,
@@ -686,6 +690,8 @@ impl App {
             animator: DesktopAnimator::new(),
             scrubber: DesktopScrubber::new(),
             dnd: DesktopDnd::new(),
+            gpu_canvases: crate::gpu_canvas::GpuCanvases::new(),
+            pointer_down: false,
             file_hover_polling: false,
             dropped_files: Vec::new(),
             dropped_pos: None,
@@ -2258,6 +2264,14 @@ impl App {
             )
         };
         self.painter.set_device_overlay(overlay);
+        // GpuCanvas: size a texture for every canvas in this frame's layout
+        // and hand the painter the image that stands for each.
+        let canvas_specs = crate::gpu_canvas::specs(&self.tree, pass);
+        if !canvas_specs.is_empty() || !self.gpu_canvases.images().is_empty() {
+            let device = self.gpu.as_ref().expect("gpu set").device_owned();
+            self.gpu_canvases.prepare(&device, &canvas_specs);
+            self.painter.set_gpu_images(self.gpu_canvases.images());
+        }
         let scene = self.painter.build_scene(pass, (w, h), scale, self.scroll_y);
         let new_scroll = clamp_scroll(self.scroll_y, pass.content_size.1, h as f32);
         if (new_scroll - self.scroll_y).abs() > f32::EPSILON {
@@ -2276,6 +2290,36 @@ impl App {
         // first frame at the new size, producing the visible flash.
         if let Some(w) = self.window.as_ref() {
             w.pre_present_notify();
+        }
+        // Run the canvas shaders into their textures before the scene that
+        // draws them is rendered.
+        if !canvas_specs.is_empty() {
+            self.gpu.as_mut().expect("gpu set").render_canvases(
+                &mut self.gpu_canvases,
+                &canvas_specs,
+                crate::gpu_canvas::Pointer {
+                    x: self.cursor.x as f32,
+                    y: self.cursor.y as f32,
+                    pressed: self.pointer_down,
+                },
+            );
+            // A shader that did not compile: tell the app once, so it can be
+            // fixed (the canvas stays blank meanwhile).
+            for (id, action, message) in self.gpu_canvases.take_errors() {
+                if let Some(action) = action {
+                    self.module.dispatch_ui_action(
+                        &id,
+                        &action,
+                        Some(json!({ "type": "error", "message": message })),
+                    );
+                }
+            }
+            // An animated canvas asks for the next frame itself.
+            if self.gpu_canvases.animating() {
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+            }
         }
         let present_result = self.gpu.as_mut().expect("gpu set").present(scene);
         let retry_surface = match present_result {
@@ -2398,6 +2442,7 @@ impl App {
                 button: MouseButton::Left,
                 ..
             } => {
+                self.pointer_down = *state == ElementState::Pressed;
                 let (x, y) = (self.cursor.x as f32, self.cursor.y as f32);
                 let consumed = match state {
                     ElementState::Pressed => self.device_overlay.pointer_down(x, y, now),
@@ -3377,6 +3422,12 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 log::trace!("cursor moved: {position:?}");
                 self.cursor = position;
+                // A canvas whose shader reads the pointer repaints as it moves.
+                if self.gpu_canvases.reads_mouse() {
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                    }
+                }
                 let (px, py) = (position.x as f32, position.y as f32);
 
                 // An OS file drag that does deliver motion (not macOS /

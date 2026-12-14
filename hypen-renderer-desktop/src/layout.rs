@@ -203,7 +203,9 @@ fn text_input_style(node: &crate::tree::Node, vs: &VariantState, scale: f32) -> 
 /// URL/path; `Icon` resolves through the engine's resource registry
 /// but is shaped the same here (placeholder rectangle when SVG isn't
 /// rasterised yet).
-pub const IMAGE_TYPES: &[&str] = &["Image", "Icon", "Avatar"];
+/// `GpuCanvas` rides the image path: a sized leaf whose pixels come from a
+/// texture (see [`crate::gpu_canvas`]).
+pub const IMAGE_TYPES: &[&str] = &["Image", "Icon", "Avatar", "GpuCanvas"];
 
 pub const CONTROL_TYPES: &[&str] = &[
     "Checkbox",
@@ -5886,6 +5888,34 @@ fn image_style(node: &crate::tree::Node, vs: &VariantState, scale: f32) -> Style
         DEFAULT_IMAGE_SIZE_PX
     };
     let default_len = size_fallback.unwrap_or(component_default);
+    // A GpuCanvas is a block: it fills its parent's width and has a default
+    // height, unless told otherwise.
+    if crate::gpu_canvas::is_gpu_canvas(et) {
+        let dim = |d: Option<Dim>, fallback: Dimension| match d {
+            Some(Dim::Length(v)) => Dimension::length(v * scale),
+            Some(Dim::Percent(p)) => Dimension::percent(p),
+            None => fallback,
+        };
+        return Style {
+            display: Display::Flex,
+            size: Size {
+                width: dim(w_dim, Dimension::percent(1.0)),
+                height: dim(
+                    h_dim,
+                    if aspect_ratio.is_some() {
+                        Dimension::auto()
+                    } else {
+                        Dimension::length(crate::gpu_canvas::DEFAULT_HEIGHT_PX * scale)
+                    },
+                ),
+            },
+            aspect_ratio,
+            flex_shrink: 0.0,
+            margin: margin_to_taffy(margin_with(node, vs), scale),
+            border: border_to_taffy(border_with(node, vs), scale),
+            ..Default::default()
+        };
+    }
     // Percent maps to Taffy's `Dimension::Percent` so an Image with
     // `.width("100%")` fills its parent column.
     let width = match w_dim {
@@ -7096,8 +7126,12 @@ fn emit_items(
                         if et.eq_ignore_ascii_case("Avatar") && !declares_corner_radius(node) {
                             item_border.radius = rect.w.min(rect.h) * 0.5 / scale;
                         }
-                        let src =
-                            crate::style::prop_str_at(node, "src", viewport).map(str::to_string);
+                        let src = if crate::gpu_canvas::is_gpu_canvas(et) {
+                            // The painter resolves this to the canvas's texture.
+                            Some(format!("{}{}", crate::gpu_canvas::SRC_PREFIX, rid))
+                        } else {
+                            crate::style::prop_str_at(node, "src", viewport).map(str::to_string)
+                        };
                         let fit = parse_object_fit(crate::style::prop_str_at(
                             node,
                             "objectFit",
