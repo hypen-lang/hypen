@@ -8880,3 +8880,80 @@ fn a_column_reverse_log_stays_at_its_end_as_rows_arrive() {
     let (row_bottom, log_bottom, _) = end_of(&pass, "row12");
     assert_eq!(row_bottom, log_bottom, "the new last row is at the end");
 }
+
+#[test]
+fn a_text_whose_content_changes_is_measured_again() {
+    // A streamed chat reply: the Text exists, then its content grows. The
+    // retained layout must measure the new content, not keep the old size.
+    let patches = vec![
+        create_patch("col", "Column", &[("width.0", json!(200))]),
+        insert_patch("root", "col"),
+        create_patch("t", "Text", &[("0", json!("one line"))]),
+        insert_patch("col", "t"),
+    ];
+    let mut tree = Tree::new();
+    tree.apply_batch(&patches);
+    let mut taffy = TaffyState::new();
+    assert!(taffy.apply_patches(&patches, &tree, 1.0, vp(800.0)));
+    let mut text = TextEngine::new();
+    let scrolls = HashMap::new();
+    let before = LayoutPass::compute_with_state(&mut taffy, &tree, &mut text, (800, 600), 1.0, 0.0, &scrolls, 1);
+    let h1 = find_item(&before, "t").rect.h;
+
+    let grow = vec![Patch::SetProp {
+        id: "t".into(),
+        name: "0".into(),
+        value: json!("line one\nline two\nline three\nline four"),
+    }];
+    tree.apply_batch(&grow);
+    assert!(taffy.apply_patches(&grow, &tree, 1.0, vp(800.0)));
+    assert!(crate::layout::patch_affects_layout(&grow[0]), "new text content can change the layout");
+    let after = LayoutPass::compute_with_state(&mut taffy, &tree, &mut text, (800, 600), 1.0, 0.0, &scrolls, 2);
+    let h2 = find_item(&after, "t").rect.h;
+    assert!(h2 > h1 * 3.5, "four lines now, not one: {h1} -> {h2}");
+    assert!(find_item(&after, "col").rect.h >= h2, "and the parent grows with it");
+}
+
+#[test]
+fn a_percent_width_capped_by_a_max_width_holds_all_of_its_content() {
+    // The chat's reading column: `width: 100%` capped at `maxWidth: 780`.
+    // Taffy sized its content for the uncapped width, so paragraphs wrapped
+    // to fewer lines than they got at 780 and the column came out shorter
+    // than its messages — the last ones hung below the end of the chat.
+    let long = "The actual CLI is TypeScript running on Bun, with a React/Ink terminal interface. It supports interactive chat, headless tasks, tools, and self-modification. Version 0.9.0 adds session resume, graph viewing, context compaction, and code-mode tools.";
+    let mut patches = vec![
+        create_patch("page", "Column", &[("height.0", json!(600)), ("width.0", json!("100%"))]),
+        insert_patch("root", "page"),
+        create_patch("log", "Column", &[("flex.0", json!(1)), ("minHeight.0", json!(0)), ("overflow.0", json!("auto")), ("flexDirection.0", json!("column-reverse"))]),
+        insert_patch("page", "log"),
+        create_patch("body", "Column", &[("gap.0", json!(18)), ("width.0", json!("100%")), ("maxWidth.0", json!(780)), ("alignSelf.0", json!("center")), ("padding.0", json!(24)), ("flexShrink.0", json!(0))]),
+        insert_patch("log", "body"),
+    ];
+    for i in 0..6 {
+        let m = format!("m{i}");
+        patches.push(create_patch(&m, "Column", &[("gap.0", json!(12))]));
+        patches.push(insert_patch("body", &m));
+        let t = format!("m{i}t");
+        patches.push(create_patch(&t, "Text", &[("0", json!(long)), ("fontSize.0", json!(14)), ("lineHeight.0", json!(1.65))]));
+        patches.push(insert_patch(&m, &t));
+    }
+    let mut tree = Tree::new();
+    tree.apply_batch(&patches);
+    let mut taffy = TaffyState::new();
+    assert!(taffy.apply_patches(&patches, &tree, 1.0, vp(1280.0)));
+    let mut text = TextEngine::new();
+    for (generation, width) in [(1, 1280), (2, 1000), (3, 600), (4, 1280)] {
+        // Resizing must re-resolve the percentage each time, wider and narrower.
+        taffy.restyle_all(&tree, 1.0, (width, 800));
+        let pass = LayoutPass::compute_with_state(&mut taffy, &tree, &mut text, (width, 800), 1.0, 0.0, &HashMap::new(), generation);
+        let body = find_item(&pass, "body").rect;
+        let last = find_item(&pass, "m5t").rect;
+        let log = find_item(&pass, "log").rect;
+        assert!(
+            (last.y + last.h + 24.0 - (body.y + body.h)).abs() < 1.0,
+            "at {width}px the column ends where its last message does: {body:?} vs {last:?}"
+        );
+        assert!((body.y + body.h - (log.y + log.h)).abs() < 1.0, "and the log starts at its end");
+        assert!((body.w - 780.0_f32.min(width as f32)).abs() < 1.0, "at {width}px the column is {} wide", body.w);
+    }
+}

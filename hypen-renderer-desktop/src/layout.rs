@@ -1185,6 +1185,10 @@ pub struct TaffyState {
     /// below its max-content width. Each entry keeps the authored minimum
     /// so the override can be removed before the next layout pass.
     text_height_overrides: HashMap<NodeId, (Dimension, f32)>,
+    /// Nodes whose percentage width was capped by a max width, written
+    /// as the definite width the layout gave them (see
+    /// [`apply_clamped_percent_widths`]): node -> (authored width, written px).
+    clamped_percent_widths: HashMap<NodeId, (Dimension, f32)>,
     /// Memo for [`apply_wrapped_text_heights`]: `node -> (content_width,
     /// required_height)` from the last pass that measured it.
     ///
@@ -1287,6 +1291,7 @@ impl TaffyState {
             interaction_key: 0,
             fit_widths: HashMap::new(),
             text_height_overrides: HashMap::new(),
+            clamped_percent_widths: HashMap::new(),
             wrapped_probes: HashMap::new(),
             viewport_deps: HashMap::new(),
             deps_complete: false,
@@ -1503,6 +1508,7 @@ impl TaffyState {
         self.renderer_for_taffy.remove(&tid);
         self.fit_widths.remove(&tid);
         self.text_height_overrides.remove(&tid);
+        self.clamped_percent_widths.remove(&tid);
         self.wrapped_probes.remove(&tid);
         self.viewport_deps.remove(&tid);
     }
@@ -2851,6 +2857,7 @@ impl LayoutPass {
             // re-points at whichever node now occupies that slot.
             state.fit_widths.clear();
             state.text_height_overrides.clear();
+            state.clamped_percent_widths.clear();
             state.wrapped_probes.clear();
             // `build_subtree` allocates every node below WITHOUT going
             // through `resolve_node_style`, so nothing here is traced.
@@ -2965,6 +2972,7 @@ impl LayoutPass {
         let fit_pass_dirty = style_inputs_dirty;
         let fit_widths = &mut state.fit_widths;
         clear_wrapped_text_height_overrides(&mut state.tree, &mut state.text_height_overrides);
+        restore_clamped_percent_widths(&mut state.tree, &mut state.clamped_percent_widths);
         let taffy = &mut state.tree;
         let renderer_for_taffy = &state.renderer_for_taffy;
 
@@ -3046,6 +3054,21 @@ impl LayoutPass {
         if fit_pass_dirty && apply_fit_content_widths(taffy, root, &mut measure, fit_widths) {
             if let Err(e) = taffy.compute_layout_with_measure(root, available, &mut measure) {
                 log::warn!("taffy relayout failed: {e:?}");
+            }
+        }
+
+        // A percentage width capped by a max width (`width: 100%` with
+        // `maxWidth: 780` — a centred reading column): Taffy sizes the
+        // node's content for the uncapped width, so text inside wraps to
+        // fewer lines than it gets at the capped one and the node comes
+        // out shorter than what it holds. Pin those widths and lay out again.
+        if apply_clamped_percent_widths(
+            taffy,
+            renderer_for_taffy.keys().copied(),
+            &mut state.clamped_percent_widths,
+        ) {
+            if let Err(e) = taffy.compute_layout_with_measure(root, available, &mut measure) {
+                log::warn!("taffy clamped-width relayout failed: {e:?}");
             }
         }
 
@@ -3984,6 +4007,61 @@ fn is_descendant_of(taffy: &TaffyTree<NodeContext>, node: NodeId, ancestor: Node
 /// Remove wrapped-text minimums written by the previous frame. A wider
 /// viewport can unwrap the text, so retaining the old minimum would leave a
 /// stale tall pill even though the text now fits on one line.
+/// Put back the authored percentage width of every node
+/// [`apply_clamped_percent_widths`] pinned last time, so this compute
+/// resolves it afresh (the parent may have been resized). A node whose
+/// width has since been restyled to something else is left alone.
+fn restore_clamped_percent_widths(
+    taffy: &mut TaffyTree<NodeContext>,
+    overrides: &mut HashMap<NodeId, (Dimension, f32)>,
+) {
+    for (node, (authored, written)) in std::mem::take(overrides) {
+        let Ok(style) = taffy.style(node) else {
+            continue;
+        };
+        if style.size.width != Dimension::length(written) {
+            continue;
+        }
+        let mut style = style.clone();
+        style.size.width = authored;
+        let _ = taffy.set_style(node, style);
+    }
+}
+
+/// After a layout: every node with a percentage width that its max width
+/// capped gets that capped width written as a definite length, so the
+/// relayout sizes its content at the width it really has. Returns `true`
+/// when anything was written (the caller lays out again).
+fn apply_clamped_percent_widths(
+    taffy: &mut TaffyTree<NodeContext>,
+    nodes: impl Iterator<Item = NodeId>,
+    overrides: &mut HashMap<NodeId, (Dimension, f32)>,
+) -> bool {
+    let mut changed = false;
+    for node in nodes {
+        let Ok(style) = taffy.style(node) else {
+            continue;
+        };
+        if !style.size.width.into_raw().uses_percentage() || style.max_size.width.is_auto() {
+            continue;
+        }
+        let Ok(layout) = taffy.layout(node) else {
+            continue;
+        };
+        let width = layout.size.width;
+        if !(width.is_finite() && width > 0.0) {
+            continue;
+        }
+        let authored = style.size.width;
+        let mut style = style.clone();
+        style.size.width = Dimension::length(width);
+        let _ = taffy.set_style(node, style);
+        overrides.insert(node, (authored, width));
+        changed = true;
+    }
+    changed
+}
+
 fn clear_wrapped_text_height_overrides(
     taffy: &mut TaffyTree<NodeContext>,
     overrides: &mut HashMap<NodeId, (Dimension, f32)>,
